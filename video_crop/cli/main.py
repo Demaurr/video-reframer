@@ -9,11 +9,23 @@ from typing import Sequence
 
 from video_crop.engine import VideoCropper
 from video_crop.exceptions import CropValidationError, VideoCropError
-from video_crop.models import CropProgress, CropRegion, VideoInfo
+from video_crop.models import CropPlan, CropProgress, CropRegion, CropRequest, VideoInfo
 from video_crop.validators import (
     calculate_center_crop,
     parse_aspect_ratio,
     region_from_percentages,
+)
+
+_POSITIONS = (
+    "center",
+    "top",
+    "bottom",
+    "left",
+    "right",
+    "top-left",
+    "top-right",
+    "bottom-left",
+    "bottom-right",
 )
 
 
@@ -66,6 +78,178 @@ def _duration_value(value: str) -> tuple[float, float]:
     return start_time, end_time
 
 
+def _job_value(value: str) -> dict[str, object]:
+    try:
+        job = json.loads(value)
+    except json.JSONDecodeError as error:
+        raise argparse.ArgumentTypeError(
+            f"job must be a JSON object: {error.msg}."
+        ) from error
+    if not isinstance(job, dict) or any(not isinstance(key, str) for key in job):
+        raise argparse.ArgumentTypeError("job must be a JSON object.")
+    return job
+
+
+def _job_request(
+    job: dict[str, object],
+    source_info: VideoInfo,
+    args: argparse.Namespace,
+) -> CropRequest:
+    allowed = {
+        "region",
+        "region_percent",
+        "aspect_ratio",
+        "position",
+        "resize",
+        "video_codec",
+        "audio_codec",
+        "crf",
+        "preset",
+        "start_time",
+        "end_time",
+        "duration",
+        "flip",
+        "rotate",
+    }
+    unknown = set(job) - allowed
+    if unknown:
+        raise CropValidationError(
+            f"Unknown crop job option(s): {', '.join(sorted(unknown))}."
+        )
+    crop_keys = ("region", "region_percent", "aspect_ratio")
+    supplied_crops = [key for key in crop_keys if key in job]
+    if len(supplied_crops) != 1:
+        raise CropValidationError(
+            "Each --job must provide exactly one of region, region_percent, "
+            "or aspect_ratio."
+        )
+
+    def values(key: str, expected: int) -> list[object]:
+        value = job[key]
+        if not isinstance(value, list) or len(value) != expected:
+            raise CropValidationError(
+                f"Job {key} must be a JSON array with {expected} values."
+            )
+        return value
+
+    region: CropRegion | None = None
+    aspect_ratio: Fraction | None = None
+    if "region" in job:
+        raw_region = values("region", 4)
+        if any(isinstance(value, bool) or not isinstance(value, int) for value in raw_region):
+            raise CropValidationError("Job region values must be integers.")
+        region = CropRegion(*raw_region)
+    elif "region_percent" in job:
+        raw_region = values("region_percent", 4)
+        if any(
+            isinstance(value, bool) or not isinstance(value, (int, float))
+            for value in raw_region
+        ):
+            raise CropValidationError("Job region_percent values must be numbers.")
+        region = region_from_percentages(
+            source_info.width,
+            source_info.height,
+            *(float(value) for value in raw_region),
+        )
+    else:
+        ratio = job["aspect_ratio"]
+        if not isinstance(ratio, str):
+            raise CropValidationError("Job aspect_ratio must be a string.")
+        aspect_ratio = parse_aspect_ratio(ratio)
+
+    position = job.get("position", args.position or "center")
+    if not isinstance(position, str) or position not in _POSITIONS:
+        raise CropValidationError(
+            f"Job position must be one of: {', '.join(_POSITIONS)}."
+        )
+    if "resize" in job:
+        raw_resize = job["resize"]
+        if raw_resize is None:
+            resize = None
+        elif isinstance(raw_resize, str):
+            try:
+                resize = _resize_value(raw_resize)
+            except argparse.ArgumentTypeError as error:
+                raise CropValidationError(str(error)) from error
+        elif isinstance(raw_resize, list) and len(raw_resize) == 2 and all(
+            isinstance(value, int) and not isinstance(value, bool)
+            for value in raw_resize
+        ):
+            resize = tuple(raw_resize)
+        else:
+            raise CropValidationError(
+                "Job resize must be null, 'WIDTHxHEIGHT', or a two-integer array."
+            )
+    else:
+        resize = args.resize
+
+    if "duration" in job:
+        duration_value = job["duration"]
+        if not isinstance(duration_value, str):
+            raise CropValidationError("Job duration must use 'START:END' format.")
+        try:
+            start_time, end_time = _duration_value(duration_value)
+        except argparse.ArgumentTypeError as error:
+            raise CropValidationError(str(error)) from error
+    elif "start_time" in job or "end_time" in job:
+        try:
+            start_time = (
+                _time_value(str(job["start_time"]))
+                if "start_time" in job and job["start_time"] is not None
+                else None
+            )
+            end_time = (
+                _time_value(str(job["end_time"]))
+                if "end_time" in job and job["end_time"] is not None
+                else None
+            )
+        except argparse.ArgumentTypeError as error:
+            raise CropValidationError(str(error)) from error
+    elif args.duration is not None:
+        start_time, end_time = args.duration
+    else:
+        start_time, end_time = args.start_time, args.end_time
+
+    video_codec = job.get("video_codec", args.video_codec)
+    audio_codec = job.get("audio_codec", args.audio_codec)
+    preset = job.get("preset", args.preset)
+    crf = job.get("crf", args.crf)
+    if not isinstance(video_codec, str) or not isinstance(audio_codec, str):
+        raise CropValidationError("Job video_codec and audio_codec must be strings.")
+    if not isinstance(preset, str):
+        raise CropValidationError("Job preset must be a string.")
+    if isinstance(crf, bool) or not isinstance(crf, int):
+        raise CropValidationError("Job crf must be an integer.")
+    raw_flip = job.get("flip", args.flip or [])
+    if isinstance(raw_flip, str):
+        flip = (raw_flip,)
+    elif isinstance(raw_flip, list) and all(
+        isinstance(direction, str) for direction in raw_flip
+    ):
+        flip = tuple(raw_flip)
+    else:
+        raise CropValidationError(
+            "Job flip must be a direction string or an array of direction strings."
+        )
+    rotate = job.get("rotate", args.rotate or 0)
+    if isinstance(rotate, bool) or not isinstance(rotate, int):
+        raise CropValidationError("Job rotate must be an integer.")
+    return CropRequest(
+        region=region,
+        aspect_ratio=aspect_ratio,
+        position=position,
+        resize=resize,
+        video_codec=video_codec,
+        audio_codec=audio_codec,
+        crf=crf,
+        preset=preset,
+        start_time=start_time,
+        end_time=end_time,
+        flip=flip,
+        rotate=rotate,
+    )
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="video-crop",
@@ -88,30 +272,40 @@ def _parser() -> argparse.ArgumentParser:
         "--region",
         nargs=4,
         type=int,
+        action="append",
         metavar=("X", "Y", "WIDTH", "HEIGHT"),
-        help="crop rectangle in display-oriented frame pixels",
+        help="crop rectangle in display-oriented frame pixels; repeat for multiple crops",
     )
     crop.add_argument(
         "--region-percent",
         nargs=4,
         type=float,
+        action="append",
         metavar=("X", "Y", "WIDTH", "HEIGHT"),
-        help="crop rectangle as percentages of frame width/height (0-100)",
+        help=(
+            "crop rectangle as percentages of frame width/height (0-100); "
+            "repeat for multiple crops"
+        ),
+    )
+    parser.add_argument(
+        "--job",
+        action="append",
+        type=_job_value,
+        metavar="JSON",
+        help=(
+            "complete settings for one output as JSON; repeat to configure "
+            "each output independently"
+        ),
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        help="directory for outputs when --region or --region-percent is repeated",
     )
     parser.add_argument("--resize", type=_resize_value, metavar="WIDTHxHEIGHT")
     parser.add_argument(
         "--position",
-        choices=(
-            "center",
-            "top",
-            "bottom",
-            "left",
-            "right",
-            "top-left",
-            "top-right",
-            "bottom-left",
-            "bottom-right",
-        ),
+        choices=_POSITIONS,
         help="anchor for an aspect-ratio crop (default: center)",
     )
     parser.add_argument(
@@ -139,6 +333,23 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--audio-codec", default="copy")
     parser.add_argument("--crf", type=int, default=18)
     parser.add_argument("--preset", default="medium")
+    parser.add_argument(
+        "--flip",
+        choices=("horizontal", "vertical"),
+        action="append",
+        help="flip the cropped frame; repeat to apply both directions",
+    )
+    parser.add_argument(
+        "--rotate",
+        type=int,
+        choices=(90, 180, 270),
+        help="rotate the cropped frame clockwise by this many degrees",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="validate and show planned crops without encoding",
+    )
     parser.add_argument(
         "--overwrite",
         action="store_true",
@@ -195,6 +406,8 @@ def _print_result(
     region: CropRegion,
     start_time: float | None = None,
     end_time: float | None = None,
+    flip: Sequence[str] = (),
+    rotate: int = 0,
 ) -> None:
     retained_area = (
         region.width * region.height / (source_info.width * source_info.height) * 100
@@ -217,11 +430,55 @@ def _print_result(
             else _format_timestamp(source_info.duration)
         )
         print(f"Interval: {start_label} to {end_label}")
+    if flip or rotate:
+        transforms = [f"flip {direction}" for direction in flip]
+        if rotate:
+            transforms.append(f"rotate {rotate} degrees clockwise")
+        print(f"Transforms: {', '.join(transforms)}")
     print(
         f"Output: {output} ({output_info.width}x{output_info.height}, "
         f"video: {output_info.video_codec}, audio: {audio}, "
         f"{output_info.duration:.2f} s, {_format_file_size(output.stat().st_size)})"
     )
+
+
+def _print_plan(plan: CropPlan, number: int | None = None) -> None:
+    source_info = plan.source_info
+    retained_area = (
+        plan.region.width
+        * plan.region.height
+        / (source_info.width * source_info.height)
+        * 100
+    )
+    heading = f"Crop {number}" if number is not None else "Crop"
+    print(f"{heading}:")
+    print(f"  Input: {plan.input_path}")
+    print(f"  Source: {source_info.width}x{source_info.height}, {source_info.duration:.2f} s")
+    print(
+        f"  Region: x={plan.region.x}, y={plan.region.y}, "
+        f"{plan.region.width}x{plan.region.height} "
+        f"({retained_area:.1f}% of the original frame)"
+    )
+    print(f"  Interval: {_format_timestamp(plan.start_time)} to {_format_timestamp(plan.end_time)}")
+    print(
+        f"  Output: {plan.output_path} "
+        f"({plan.output_width}x{plan.output_height})"
+    )
+    print(
+        f"  Encoding: video={plan.video_codec}, audio={plan.audio_codec}, "
+        f"CRF={plan.crf}, preset={plan.preset}"
+    )
+    if plan.flip or plan.rotate:
+        transforms = [f"flip {direction}" for direction in plan.flip]
+        if plan.rotate:
+            transforms.append(f"rotate {plan.rotate} degrees clockwise")
+        print(f"  Transforms: {', '.join(transforms)}")
+
+
+def _print_dry_run(plans: Sequence[CropPlan]) -> None:
+    print("Dry run: validation passed; no encoding performed.")
+    for number, plan in enumerate(plans, start=1):
+        _print_plan(plan, number if len(plans) > 1 else None)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -230,45 +487,215 @@ def main(argv: Sequence[str] | None = None) -> int:
     cropper = VideoCropper()
 
     try:
+        if args.info and args.dry_run:
+            parser.error("--dry-run cannot be combined with --info.")
         if args.info:
             print(_metadata_json(cropper.probe(args.input)))
             return 0
-        if args.output is None:
-            parser.error("--output is required unless --info is used.")
+        if args.job is not None:
+            if args.region or args.region_percent or args.aspect_ratio is not None:
+                parser.error("--job cannot be combined with other crop definitions.")
+            if args.output is not None:
+                parser.error("use --output-dir instead of --output with --job.")
+            if args.output_dir is None:
+                parser.error("--output-dir is required when using --job.")
+            source_info = cropper.probe(args.input)
+            requests = [
+                _job_request(job, source_info, args) for job in args.job
+            ]
+            if args.dry_run:
+                output_dir = args.output_dir
+                plans = [
+                    cropper.plan(
+                        args.input,
+                        output_dir / f"{args.input.stem}_crop_{index:02d}.mp4",
+                        request,
+                        overwrite=args.overwrite,
+                        allow_missing_output_directory=True,
+                    )
+                    for index, request in enumerate(requests, start=1)
+                ]
+                _print_dry_run(plans)
+                return 0
+            outputs = cropper.crop_many(
+                args.input,
+                args.output_dir,
+                requests,
+                output_prefix=args.input.stem,
+                overwrite=args.overwrite,
+                progress_callback=_print_progress,
+            )
+            for output, request in zip(outputs, requests):
+                region = request.region
+                if region is None:
+                    region = calculate_center_crop(
+                        source_info.width,
+                        source_info.height,
+                        request.aspect_ratio,
+                        source_info.sample_aspect_ratio,
+                        position=request.position,
+                    )
+                _print_result(
+                    args.input,
+                    output,
+                    source_info,
+                    cropper.probe(output),
+                    region,
+                    request.start_time,
+                    request.end_time,
+                    request.flip,
+                    request.rotate,
+                )
+            return 0
+
+        region_arguments = args.region or args.region_percent
+        region_count = len(region_arguments) if region_arguments is not None else 0
         if (
-            args.region is None
-            and args.region_percent is None
+            region_count == 0
             and args.aspect_ratio is None
         ):
             parser.error(
                 "provide --region, --region-percent, or --aspect-ratio."
             )
+        if region_count > 1:
+            if args.output is not None:
+                parser.error("use --output-dir instead of --output for multiple crops.")
+            if args.output_dir is None:
+                parser.error("--output-dir is required when specifying multiple regions.")
+        else:
+            if args.output_dir is not None:
+                parser.error("--output-dir requires multiple --region options.")
+            if args.output is None:
+                parser.error("--output is required unless --info is used.")
         if args.position is not None and args.aspect_ratio is None:
             parser.error("--position can only be used with --aspect-ratio.")
 
         source_info = cropper.probe(args.input)
-        region = CropRegion(*args.region) if args.region is not None else None
-        if args.region_percent is not None:
-            region = region_from_percentages(
-                source_info.width,
-                source_info.height,
-                *args.region_percent,
-            )
-        if region is None:
-            region = calculate_center_crop(
-                source_info.width,
-                source_info.height,
-                args.aspect_ratio,
-                source_info.sample_aspect_ratio,
-                position=args.position or "center",
-            )
         start_time = args.start_time
         end_time = args.end_time
         if args.duration is not None:
             start_time, end_time = args.duration
+        if args.region is not None:
+            regions = [CropRegion(*values) for values in args.region]
+        elif args.region_percent is not None:
+            regions = [
+                region_from_percentages(
+                    source_info.width, source_info.height, *values
+                )
+                for values in args.region_percent
+            ]
+        else:
+            regions = [
+                calculate_center_crop(
+                    source_info.width,
+                    source_info.height,
+                    args.aspect_ratio,
+                    source_info.sample_aspect_ratio,
+                    position=args.position or "center",
+                )
+            ]
+
+        if args.dry_run:
+            requests = [
+                CropRequest(
+                    region=(
+                        None
+                        if args.aspect_ratio is not None
+                        else region
+                    ),
+                    aspect_ratio=args.aspect_ratio,
+                    resize=args.resize,
+                    video_codec=args.video_codec,
+                    crf=args.crf,
+                    preset=args.preset,
+                    audio_codec=args.audio_codec,
+                    start_time=start_time,
+                    end_time=end_time,
+                    position=args.position or "center",
+                    flip=tuple(args.flip or ()),
+                    rotate=args.rotate or 0,
+                )
+                for region in regions
+            ]
+            if len(requests) > 1:
+                output_dir = args.output_dir
+                if output_dir is None:
+                    raise CropValidationError(
+                        "--output-dir is required when specifying multiple regions."
+                    )
+                output_paths = [
+                    output_dir / f"{args.input.stem}_crop_{index:02d}.mp4"
+                    for index in range(1, len(requests) + 1)
+                ]
+                plans = [
+                    cropper.plan(
+                        args.input,
+                        output_path,
+                        request,
+                        overwrite=args.overwrite,
+                        allow_missing_output_directory=True,
+                    )
+                    for output_path, request in zip(output_paths, requests)
+                ]
+            else:
+                output_path = args.output
+                if output_path is None:
+                    raise CropValidationError("--output is required for one crop.")
+                plans = [
+                    cropper.plan(
+                        args.input,
+                        output_path,
+                        requests[0],
+                        overwrite=args.overwrite,
+                    )
+                ]
+            _print_dry_run(plans)
+            return 0
+
+        if len(regions) > 1:
+            output_dir = args.output_dir
+            if output_dir is None:
+                raise CropValidationError(
+                    "--output-dir is required when specifying multiple regions."
+                )
+            outputs = cropper.crop_many(
+                args.input,
+                output_dir,
+                regions,
+                output_prefix=args.input.stem,
+                resize=args.resize,
+                video_codec=args.video_codec,
+                crf=args.crf,
+                preset=args.preset,
+                audio_codec=args.audio_codec,
+                overwrite=args.overwrite,
+                progress_callback=_print_progress,
+                start_time=start_time,
+                end_time=end_time,
+                flip=args.flip or (),
+                rotate=args.rotate or 0,
+            )
+            for output, region in zip(outputs, regions):
+                _print_result(
+                    args.input,
+                    output,
+                    source_info,
+                    cropper.probe(output),
+                    region,
+                    start_time,
+                    end_time,
+                    args.flip or (),
+                    args.rotate or 0,
+                )
+            return 0
+
+        region = regions[0]
+        output_path = args.output
+        if output_path is None:
+            raise CropValidationError("--output is required for one crop.")
         output = cropper.crop(
             args.input,
-            args.output,
+            output_path,
             None if args.aspect_ratio is not None else region,
             aspect_ratio=args.aspect_ratio,
             resize=args.resize,
@@ -281,6 +708,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             start_time=start_time,
             end_time=end_time,
             position=args.position or "center",
+            flip=args.flip or (),
+            rotate=args.rotate or 0,
         )
         output_info = cropper.probe(output)
     except VideoCropError as error:
@@ -295,6 +724,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         region,
         start_time,
         end_time,
+        args.flip or (),
+        args.rotate or 0,
     )
     return 0
 

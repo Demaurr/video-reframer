@@ -153,7 +153,12 @@ def validate_region(region: CropRegion, frame_width: int, frame_height: int) -> 
         )
 
 
-def validate_paths(input_path: str | Path, output_path: str | Path) -> tuple[Path, Path]:
+def validate_paths(
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    require_output_parent: bool = True,
+) -> tuple[Path, Path]:
     source = Path(input_path).expanduser().resolve()
     destination = Path(output_path).expanduser().resolve()
     if not source.exists():
@@ -162,8 +167,21 @@ def validate_paths(input_path: str | Path, output_path: str | Path) -> tuple[Pat
         raise CropValidationError(f"Input path is not a file: {source}")
     if source == destination:
         raise CropValidationError("Input and output paths must be different.")
-    if not destination.parent.exists():
+    if destination.parent.exists() and not destination.parent.is_dir():
+        raise CropValidationError(
+            f"Output directory is not a directory: {destination.parent}"
+        )
+    if require_output_parent and not destination.parent.exists():
         raise CropValidationError(
             f"Output directory does not exist: {destination.parent}"
         )
+    if not destination.parent.exists():
+        existing_parent = destination.parent
+        while not existing_parent.exists() and existing_parent != existing_parent.parent:
+            existing_parent = existing_parent.parent
+        if not existing_parent.is_dir():
+            raise CropValidationError(
+                f"Output directory cannot be created because "
+                f"{existing_parent} is not a directory."
+            )
     return source, destination

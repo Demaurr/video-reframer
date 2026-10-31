@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from fractions import Fraction
+from pathlib import Path
 
 from video_crop.exceptions import CropValidationError
 
@@ -19,6 +20,28 @@ class CropRegion:
             raise CropValidationError("Crop coordinates cannot be negative.")
         if self.width <= 0 or self.height <= 0:
             raise CropValidationError("Crop width and height must be greater than zero.")
+
+
+@dataclass(frozen=True)
+class CropRequest:
+    region: CropRegion | None = None
+    aspect_ratio: str | Fraction | None = None
+    resize: tuple[int, int] | None = None
+    video_codec: str = "libx264"
+    crf: int = 18
+    preset: str = "medium"
+    audio_codec: str = "copy"
+    start_time: float | None = None
+    end_time: float | None = None
+    position: str = "center"
+    flip: tuple[str, ...] = ()
+    rotate: int = 0
+
+    def __post_init__(self) -> None:
+        if (self.region is None) == (self.aspect_ratio is None):
+            raise CropValidationError(
+                "Provide exactly one of a crop region or an aspect ratio."
+            )
 
 
 @dataclass(frozen=True)
@@ -42,6 +65,25 @@ class VideoInfo:
     @property
     def display_aspect_ratio(self) -> Fraction:
         return Fraction(self.width, self.height) * self.sample_aspect_ratio
+
+
+@dataclass(frozen=True)
+class CropPlan:
+    input_path: Path
+    output_path: Path
+    source_info: VideoInfo
+    region: CropRegion
+    output_width: int
+    output_height: int
+    start_time: float
+    end_time: float
+    duration_seconds: float
+    video_codec: str
+    audio_codec: str
+    crf: int
+    preset: str
+    flip: tuple[str, ...]
+    rotate: int
 
 
 @dataclass(frozen=True)

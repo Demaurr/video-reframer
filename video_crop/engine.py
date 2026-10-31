@@ -4,14 +4,14 @@ import subprocess
 import tempfile
 from fractions import Fraction
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 
 from video_crop.exceptions import (
     CropValidationError,
     FFmpegNotFoundError,
     ProcessingError,
 )
-from video_crop.models import CropProgress, CropRegion, VideoInfo
+from video_crop.models import CropPlan, CropProgress, CropRegion, CropRequest, VideoInfo
 from video_crop.probe import probe_video
 from video_crop.validators import (
     calculate_center_crop,
@@ -23,6 +23,53 @@ from video_crop.validators import (
 _SUBSAMPLED_CODECS = {"libx264", "libx265", "h264", "hevc"}
 
 
+def _validate_time_values(start_time: float | None, end_time: float | None) -> None:
+    for label, value in (("Start time", start_time), ("End time", end_time)):
+        if value is not None and (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value < 0
+        ):
+            raise CropValidationError(
+                f"{label} must be a finite, non-negative number of seconds."
+            )
+    if start_time is not None and end_time is not None and start_time >= end_time:
+        raise CropValidationError("End time must be greater than start time.")
+
+
+def _time_interval(
+    info: VideoInfo, start_time: float | None, end_time: float | None
+) -> tuple[float, float, bool, float]:
+    _validate_time_values(start_time, end_time)
+    trim_requested = start_time is not None or end_time is not None
+    effective_start = float(start_time or 0)
+    effective_end = float(end_time) if end_time is not None else info.duration
+    if trim_requested:
+        if info.duration <= 0:
+            raise CropValidationError(
+                "Cannot trim the video because its duration could not be determined."
+            )
+        if effective_start >= info.duration:
+            raise CropValidationError(
+                f"Start time {effective_start:g}s must be before the video "
+                f"duration ({info.duration:.3f}s)."
+            )
+        if end_time is not None and effective_end > info.duration:
+            raise CropValidationError(
+                f"End time {effective_end:g}s exceeds the video duration "
+                f"({info.duration:.3f}s)."
+            )
+        if effective_end <= effective_start:
+            raise CropValidationError("End time must be greater than start time.")
+    duration = effective_end - effective_start if trim_requested else info.duration
+    return effective_start, effective_end, trim_requested, duration
+
+
+def _flip_directions(flip: str | Sequence[str]) -> tuple[str, ...]:
+    return (flip,) if isinstance(flip, str) else tuple(flip)
+
+
 class VideoCropper:
     def __init__(
         self, ffmpeg_path: str = "ffmpeg", ffprobe_path: str = "ffprobe"
@@ -32,6 +79,127 @@ class VideoCropper:
 
     def probe(self, input_path: str | Path) -> VideoInfo:
         return probe_video(input_path, self.ffprobe_path)
+
+    def plan(
+        self,
+        input_path: str | Path,
+        output_path: str | Path,
+        request: CropRequest,
+        *,
+        overwrite: bool = False,
+        allow_missing_output_directory: bool = False,
+    ) -> CropPlan:
+        source, destination = validate_paths(
+            input_path,
+            output_path,
+            require_output_parent=not allow_missing_output_directory,
+        )
+        if destination.exists() and not overwrite:
+            raise CropValidationError(
+                f"Output file already exists: {destination}. Pass overwrite=True "
+                "to replace it."
+            )
+        if not request.video_codec.strip():
+            raise CropValidationError("Video codec cannot be empty.")
+        if not request.audio_codec.strip():
+            raise CropValidationError("Audio codec cannot be empty.")
+        if not request.preset.strip() or request.preset.startswith("-"):
+            raise CropValidationError("Preset must be a non-empty preset name.")
+        if (
+            isinstance(request.crf, bool)
+            or not isinstance(request.crf, int)
+            or not 0 <= request.crf <= 51
+        ):
+            raise CropValidationError("CRF must be an integer between 0 and 51.")
+        if request.resize is not None and (
+            len(request.resize) != 2
+            or any(
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value <= 0
+                for value in request.resize
+            )
+        ):
+            raise CropValidationError(
+                "Resize dimensions must be positive integers (width, height)."
+            )
+        if not isinstance(request.flip, tuple) or any(
+            not isinstance(direction, str)
+            or direction not in {"horizontal", "vertical"}
+            for direction in request.flip
+        ):
+            raise CropValidationError(
+                "Flip must contain 'horizontal' and/or 'vertical'."
+            )
+        if len(set(request.flip)) != len(request.flip):
+            raise CropValidationError("Flip directions cannot be repeated.")
+        if (
+            isinstance(request.rotate, bool)
+            or not isinstance(request.rotate, int)
+            or request.rotate not in {0, 90, 180, 270}
+        ):
+            raise CropValidationError("Rotation must be 0, 90, 180, or 270 degrees.")
+        if shutil.which(self.ffmpeg_path) is None:
+            raise FFmpegNotFoundError(
+                f"FFmpeg executable {self.ffmpeg_path!r} was not found. Install "
+                "FFmpeg and ensure ffmpeg is on PATH."
+            )
+
+        info = self.probe(source)
+        effective_start, effective_end, _, duration = _time_interval(
+            info, request.start_time, request.end_time
+        )
+        if request.region is None:
+            if request.aspect_ratio is None:
+                raise CropValidationError(
+                    "Provide exactly one of a crop region or an aspect ratio."
+                )
+            region = calculate_center_crop(
+                info.width,
+                info.height,
+                parse_aspect_ratio(request.aspect_ratio),
+                info.sample_aspect_ratio,
+                position=request.position,
+            )
+        elif request.position != "center":
+            raise CropValidationError(
+                "Crop position anchors can only be used with an aspect ratio."
+            )
+        else:
+            region = request.region
+        validate_region(region, info.width, info.height)
+
+        if request.rotate in {90, 270}:
+            rotated_dimensions = (region.height, region.width)
+        else:
+            rotated_dimensions = (region.width, region.height)
+        output_width, output_height = request.resize or rotated_dimensions
+        if request.video_codec in _SUBSAMPLED_CODECS and (
+            output_width % 2 or output_height % 2
+        ):
+            raise CropValidationError(
+                f"{request.video_codec} with yuv420p requires even output dimensions; "
+                f"got {output_width}x{output_height}. Choose an even-sized crop "
+                "or resize target."
+            )
+
+        return CropPlan(
+            input_path=source,
+            output_path=destination,
+            source_info=info,
+            region=region,
+            output_width=output_width,
+            output_height=output_height,
+            start_time=effective_start,
+            end_time=effective_end,
+            duration_seconds=duration,
+            video_codec=request.video_codec,
+            audio_codec=request.audio_codec,
+            crf=request.crf,
+            preset=request.preset,
+            flip=request.flip,
+            rotate=request.rotate,
+        )
 
     def crop(
         self,
@@ -50,116 +218,52 @@ class VideoCropper:
         start_time: float | None = None,
         end_time: float | None = None,
         position: str = "center",
+        flip: str | Sequence[str] = (),
+        rotate: int = 0,
     ) -> Path:
-        if (region is None) == (aspect_ratio is None):
-            raise CropValidationError(
-                "Provide exactly one of a crop region or an aspect ratio."
-            )
-        if not video_codec.strip():
-            raise CropValidationError("Video codec cannot be empty.")
-        if not audio_codec.strip():
-            raise CropValidationError("Audio codec cannot be empty.")
-        if not preset.strip() or preset.startswith("-"):
-            raise CropValidationError("Preset must be a non-empty preset name.")
-        if isinstance(crf, bool) or not isinstance(crf, int) or not 0 <= crf <= 51:
-            raise CropValidationError("CRF must be an integer between 0 and 51.")
-        if resize is not None:
-            if (
-                len(resize) != 2
-                or any(
-                    isinstance(value, bool)
-                    or not isinstance(value, int)
-                    or value <= 0
-                    for value in resize
-                )
-            ):
-                raise CropValidationError(
-                    "Resize dimensions must be positive integers (width, height)."
-                )
-        for label, value in (("Start time", start_time), ("End time", end_time)):
-            if value is not None and (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not math.isfinite(value)
-                or value < 0
-            ):
-                raise CropValidationError(
-                    f"{label} must be a finite, non-negative number of seconds."
-                )
-        if (
-            start_time is not None
-            and end_time is not None
-            and start_time >= end_time
-        ):
-            raise CropValidationError("End time must be greater than start time.")
-
-        source, destination = validate_paths(input_path, output_path)
-        if destination.exists() and not overwrite:
-            raise CropValidationError(
-                f"Output file already exists: {destination}. Pass overwrite=True "
-                "to replace it."
-            )
-        if shutil.which(self.ffmpeg_path) is None:
-            raise FFmpegNotFoundError(
-                f"FFmpeg executable {self.ffmpeg_path!r} was not found. Install "
-                "FFmpeg and ensure ffmpeg is on PATH."
-            )
-
-        info = self.probe(source)
-        trim_requested = start_time is not None or end_time is not None
-        effective_start = float(start_time or 0)
-        effective_end = float(end_time) if end_time is not None else info.duration
-        if trim_requested:
-            if info.duration <= 0:
-                raise CropValidationError(
-                    "Cannot trim the video because its duration could not be determined."
-                )
-            if effective_start >= info.duration:
-                raise CropValidationError(
-                    f"Start time {effective_start:g}s must be before the video "
-                    f"duration ({info.duration:.3f}s)."
-                )
-            if end_time is not None and effective_end > info.duration:
-                raise CropValidationError(
-                    f"End time {effective_end:g}s exceeds the video duration "
-                    f"({info.duration:.3f}s)."
-                )
-            if effective_end <= effective_start:
-                raise CropValidationError("End time must be greater than start time.")
-        progress_duration = (
-            effective_end - effective_start if trim_requested else info.duration
-        )
-        if region is None:
-            if aspect_ratio is None:
-                raise CropValidationError(
-                    "Provide exactly one of a crop region or an aspect ratio."
-                )
-            region = calculate_center_crop(
-                info.width,
-                info.height,
-                parse_aspect_ratio(aspect_ratio),
-                info.sample_aspect_ratio,
+        plan = self.plan(
+            input_path,
+            output_path,
+            CropRequest(
+                region=region,
+                aspect_ratio=aspect_ratio,
+                resize=resize,
+                video_codec=video_codec,
+                crf=crf,
+                preset=preset,
+                audio_codec=audio_codec,
+                start_time=start_time,
+                end_time=end_time,
                 position=position,
-            )
-        elif position != "center":
-            raise CropValidationError(
-                "Crop position anchors can only be used with an aspect ratio."
-            )
-        validate_region(region, info.width, info.height)
-
-        output_width, output_height = resize or (region.width, region.height)
-        if video_codec in _SUBSAMPLED_CODECS and (
-            output_width % 2 or output_height % 2
-        ):
-            raise CropValidationError(
-                f"{video_codec} with yuv420p requires even output dimensions; "
-                f"got {output_width}x{output_height}. Choose an even-sized crop "
-                "or resize target."
-            )
+                flip=_flip_directions(flip),
+                rotate=rotate,
+            ),
+            overwrite=overwrite,
+        )
+        source = plan.input_path
+        destination = plan.output_path
+        region = plan.region
+        video_codec = plan.video_codec
+        crf = plan.crf
+        preset = plan.preset
+        audio_codec = plan.audio_codec
+        effective_start = plan.start_time
+        progress_duration = plan.duration_seconds
+        trim_requested = start_time is not None or end_time is not None
 
         filters = [
             f"crop={region.width}:{region.height}:{region.x}:{region.y}:exact=1"
         ]
+        filters.extend(
+            "hflip" if direction == "horizontal" else "vflip"
+            for direction in plan.flip
+        )
+        if plan.rotate == 90:
+            filters.append("transpose=clock")
+        elif plan.rotate == 180:
+            filters.extend(("hflip", "vflip"))
+        elif plan.rotate == 270:
+            filters.append("transpose=cclock")
         if resize is not None:
             filters.append(f"scale={resize[0]}:{resize[1]}:flags=lanczos")
             filters.append("setsar=1")
@@ -300,3 +404,139 @@ class VideoCropper:
                 )
             )
         return destination
+
+    def crop_many(
+        self,
+        input_path: str | Path,
+        output_dir: str | Path,
+        regions: Sequence[CropRegion | CropRequest],
+        *,
+        output_prefix: str | None = None,
+        output_extension: str = ".mp4",
+        resize: tuple[int, int] | None = None,
+        video_codec: str = "libx264",
+        crf: int = 18,
+        preset: str = "medium",
+        audio_codec: str = "copy",
+        overwrite: bool = False,
+        progress_callback: Callable[[CropProgress], None] | None = None,
+        start_time: float | None = None,
+        end_time: float | None = None,
+        flip: str | Sequence[str] = (),
+        rotate: int = 0,
+    ) -> list[Path]:
+        if not regions:
+            raise CropValidationError("Provide at least one crop region.")
+        if not output_extension.startswith(".") or any(
+            separator in output_extension for separator in ("/", "\\")
+        ):
+            raise CropValidationError(
+                "Output extension must be a file extension such as '.mp4'."
+            )
+        if output_prefix is not None and (
+            not output_prefix.strip()
+            or Path(output_prefix).name != output_prefix
+            or output_prefix in {".", ".."}
+        ):
+            raise CropValidationError("Output prefix must be a file name.")
+
+        source = Path(input_path).expanduser().resolve()
+        if not source.exists() or not source.is_file():
+            raise CropValidationError(f"Input file does not exist: {source}")
+        directory = Path(output_dir).expanduser().resolve()
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise CropValidationError(
+                f"Could not create output directory {directory}: {error}"
+            ) from error
+        if not directory.is_dir():
+            raise CropValidationError(f"Output path is not a directory: {directory}")
+
+        prefix = output_prefix or source.stem
+        outputs = [
+            directory / f"{prefix}_crop_{index:02d}{output_extension}"
+            for index in range(1, len(regions) + 1)
+        ]
+        for output in outputs:
+            validate_paths(source, output)
+        if not overwrite:
+            existing = [path for path in outputs if path.exists()]
+            if existing:
+                raise CropValidationError(
+                    "Output file already exists: "
+                    f"{existing[0]}. Pass overwrite=True to replace it."
+                )
+
+        requests: list[CropRequest] = []
+        for item in regions:
+            request = (
+                item
+                if isinstance(item, CropRequest)
+                else CropRequest(
+                    region=item,
+                    resize=resize,
+                    video_codec=video_codec,
+                    crf=crf,
+                    preset=preset,
+                    audio_codec=audio_codec,
+                    start_time=start_time,
+                    end_time=end_time,
+                    flip=_flip_directions(flip),
+                    rotate=rotate,
+                )
+            )
+            requests.append(request)
+        plans = [
+            self.plan(source, output, request, overwrite=overwrite)
+            for output, request in zip(outputs, requests)
+        ]
+        durations = [plan.duration_seconds for plan in plans]
+
+        total_duration = sum(durations)
+
+        def report_progress(output_index: int, progress: CropProgress) -> None:
+            if progress_callback is None:
+                return
+            elapsed = sum(durations[:output_index]) + progress.elapsed_seconds
+            percentage = (
+                min(100.0, elapsed / total_duration * 100)
+                if total_duration > 0
+                else 0.0
+            )
+            progress_callback(
+                CropProgress(
+                    elapsed_seconds=elapsed,
+                    duration_seconds=total_duration,
+                    percentage=percentage,
+                    speed=progress.speed,
+                )
+            )
+
+        for index, (request, output) in enumerate(zip(requests, outputs)):
+            output_progress_callback = None
+            if progress_callback is not None:
+                output_progress_callback = (
+                    lambda progress, output_index=index: report_progress(
+                        output_index, progress
+                    )
+                )
+            self.crop(
+                source,
+                output,
+                request.region,
+                aspect_ratio=request.aspect_ratio,
+                resize=request.resize,
+                video_codec=request.video_codec,
+                crf=request.crf,
+                preset=request.preset,
+                audio_codec=request.audio_codec,
+                overwrite=overwrite,
+                start_time=request.start_time,
+                end_time=request.end_time,
+                position=request.position,
+                flip=request.flip,
+                rotate=request.rotate,
+                progress_callback=output_progress_callback,
+            )
+        return outputs

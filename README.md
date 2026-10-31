@@ -27,6 +27,52 @@ Choose a display-oriented pixel rectangle:
 video-crop input.mp4 --region 400 100 800 800 --output cropped.mp4
 ```
 
+Add `--dry-run` to validate the crop and print the resolved region, output
+dimensions, timeline interval, and encoding settings without encoding or
+creating output files/directories:
+
+```powershell
+video-crop input.mp4 --region 400 100 800 800 --start-time 1 --end-time 4 `
+    --output cropped.mp4 --dry-run
+```
+
+Repeat `--region` to export multiple pixel crops from one input. Each output
+is named from the input file and numbered in the selected output directory:
+
+```powershell
+python -m video_crop.cli.main input.mp4 `
+    --region 0 0 800 800 `
+    --region 400 100 800 800 `
+    --output-dir crops
+```
+
+Percentage regions can also be repeated with `--region-percent`. These
+convenience forms apply the same time interval, resize, and encoding options
+to every output.
+Existing output files are not replaced unless `--overwrite` is supplied.
+For independent settings on each output, use repeatable `--job` JSON objects
+or the reusable `VideoCropper.crop_many(...)` API with `CropRequest` objects.
+
+Each job can specify its own crop, time interval, resize, codecs, CRF, preset,
+flip, and rotation. For example, crop one region from 1–4 seconds and another
+from 6–9:
+
+```powershell
+python -m video_crop.cli.main input.mp4 `
+    --job '{"region":[0,0,800,800],"start_time":1,"end_time":4,"resize":"720x720","crf":20}' `
+    --job '{"region_percent":[25,10,50,80],"duration":"6:9","video_codec":"libx264","preset":"fast"}' `
+    --output-dir crops
+```
+
+Each job must define exactly one of `region` (pixel `[x,y,width,height]`),
+`region_percent` (percentage `[x,y,width,height]`), or `aspect_ratio` (such as
+`"9:16"`). Optional per-job settings are `position`, `start_time`, `end_time`,
+`duration` (`"start:end"`), `resize` (`"WIDTHxHEIGHT"` or a two-number array),
+`video_codec`, `audio_codec`, `crf`, `preset`, `flip` (a direction or an array
+of directions), and `rotate` (`90`, `180`, or `270`). If omitted, the normal
+CLI options/defaults are used. A job's `duration` overrides that job's
+individual time bounds.
+
 Or specify the crop rectangle as percentages of the source frame width and
 height:
 
@@ -85,6 +131,19 @@ Position an aspect-ratio crop using an anchor. Anchors are `center`, `top`,
 video-crop input.mp4 --aspect-ratio 9:16 --position top --output vertical-top.mp4
 ```
 
+Flip or rotate the cropped frame:
+
+```powershell
+video-crop input.mp4 --region 400 100 800 800 --flip horizontal --output flipped.mp4
+video-crop input.mp4 --region 400 100 800 800 --rotate 90 --output rotated.mp4
+```
+
+`--flip` accepts `horizontal` or `vertical`; repeat it to apply both flips.
+`--rotate` accepts clockwise `90`, `180`, or `270` degrees. Transforms apply
+after cropping and before `--resize`. Without resizing, quarter-turn rotation
+swaps output width and height. Both options also work with repeated regions
+and can be set independently in each `--job` JSON object.
+
 ## Desktop test application
 
 Launch the Tkinter-based tester with:
@@ -96,8 +155,29 @@ python -m video_crop.desktop.main
 The UI uses the same Python crop API as the CLI. It provides source metadata
 and a frame preview with the crop overlay, pixel/percentage/aspect-ratio crop
 settings, position anchors, time bounds, resizing, encoding options, and live
-progress. Tkinter is included with many Python installations; FFmpeg and
-FFprobe must be available on `PATH`.
+progress. Each queued crop job keeps its own settings. Select a job and choose
+**Edit selected** to load its settings, then choose **Update selected** to save
+changes. Add jobs to create multiple outputs from the same source; outputs are
+numbered beside the selected output path. Tkinter is included with many Python
+installations; FFmpeg and FFprobe must be available on `PATH`.
+
+Use **Preview transformed crop** to inspect the current crop, flip, rotation,
+and resize at the playhead before exporting. This decodes and displays one
+frame without creating an output video. Scrubbing the timeline updates the
+transformed preview; choose **Show source** to return to the original frame and
+crop overlay.
+
+Drag outside the crop on the preview to draw a freeform rectangle; hold Shift
+while dragging to draw over the current crop. Drag inside the rectangle to move
+it, or drag one of its handles to resize it. The pixel coordinate fields update
+to match. Scrub the media timeline to preview a frame, then use **Set start
+here** and **Set end here** to mark the trim interval. The time fields remain
+editable for precise values. Export progress shows percentage and elapsed/total
+time. The active crop rectangle uses a hand cursor when it can be moved. The
+media timeline shows a separate colored trim-range lane for each queued crop;
+solid lines mark starts, dashed lines mark ends, and lane numbers match the
+crop-job list colors. The crop settings also include horizontal/vertical flips
+and clockwise 90°, 180°, and 270° rotations.
 
 Inspect metadata without cropping:
 
@@ -122,7 +202,7 @@ duration.
 ## Python API
 
 ```python
-from video_crop import CropRegion, VideoCropper
+from video_crop import CropRegion, CropRequest, VideoCropper
 
 cropper = VideoCropper()
 info = cropper.probe("input.mp4")
@@ -140,16 +220,40 @@ cropper.crop(
     aspect_ratio="9:16",
 )
 
-video_crop.crop(
+cropper.crop(
     "input.mp4",
     "short-clip.mp4",
     region=CropRegion(x=100, y=100, width=800, height=800),
     start_time=12.5,
     end_time=30,
 )
+
+cropper.crop_many(
+    "input.mp4",
+    "crops",
+    [
+        CropRequest(
+            region=CropRegion(x=0, y=0, width=800, height=800),
+            start_time=1,
+            end_time=4,
+            resize=(720, 720),
+        ),
+        CropRequest(
+            region=CropRegion(x=400, y=100, width=800, height=800),
+            start_time=6,
+            end_time=9,
+            preset="fast",
+        ),
+    ],
+)
 ```
 
-The public API is independent of the CLI, so another application can reuse the
+Each `CropRequest` can independently set a pixel region or aspect ratio,
+position, time bounds, resize, video/audio codecs, CRF, preset, flips, and
+rotation. Pass `flip=("horizontal",)` or `flip=("vertical", "horizontal")`;
+`rotate` is clockwise degrees (`90`, `180`, or `270`). The `VideoCropper.crop`
+and `crop_many` methods accept a flip direction string or a sequence. The
+public API is independent of the CLI, so another application can reuse the
 same probe, crop calculations, validation, and FFmpeg execution.
 
 ## Tests
