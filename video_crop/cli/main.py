@@ -1,5 +1,6 @@
 import argparse
 import json
+import logging
 import math
 import sys
 from dataclasses import asdict
@@ -7,6 +8,13 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Sequence
 
+from video_crop.config import (
+    ConfigError,
+    delete_configuration,
+    list_configurations,
+    load_configuration,
+    save_configuration,
+)
 from video_crop.engine import VideoCropper
 from video_crop.exceptions import CropValidationError, VideoCropError
 from video_crop.models import CropPlan, CropProgress, CropRegion, CropRequest, VideoInfo
@@ -340,12 +348,17 @@ def _parser() -> argparse.ArgumentParser:
             "--start-time and --end-time"
         ),
     )
-    parser.add_argument("--video-codec", default="libx264")
-    parser.add_argument("--audio-codec", default="copy")
+    parser.add_argument("--config", help="load defaults from a named configuration")
+    parser.add_argument(
+        "--log-file",
+        type=Path,
+        help="write the operation log to this file (default: logs/video-crop.log)",
+    )
+    parser.add_argument("--video-codec")
+    parser.add_argument("--audio-codec")
     parser.add_argument(
         "--encoding-profile",
         choices=tuple(ENCODING_PROFILES),
-        default="balanced",
         help="encoding tradeoff: fast processing, balanced quality, or smaller file",
     )
     parser.add_argument(
@@ -380,6 +393,169 @@ def _parser() -> argparse.ArgumentParser:
         help="replace the output if it already exists",
     )
     return parser
+
+
+def _configuration_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="video-crop config")
+    commands = parser.add_subparsers(dest="command", required=True)
+    create = commands.add_parser("create", help="create a named configuration")
+    create.add_argument("name")
+    create.add_argument("--force", action="store_true", help="replace an existing configuration")
+    create.add_argument("--aspect-ratio", type=_aspect_value)
+    create.add_argument(
+        "--region",
+        nargs=4,
+        type=int,
+        action="append",
+        metavar=("X", "Y", "WIDTH", "HEIGHT"),
+    )
+    create.add_argument(
+        "--region-percent",
+        nargs=4,
+        type=float,
+        action="append",
+        metavar=("X", "Y", "WIDTH", "HEIGHT"),
+    )
+    create.add_argument("--resize", type=_resize_value, metavar="WIDTHxHEIGHT")
+    create.add_argument("--position", choices=_POSITIONS)
+    create.add_argument("--start-time", type=_time_value, metavar="SECONDS")
+    create.add_argument("--end-time", type=_time_value, metavar="SECONDS")
+    create.add_argument("--duration", type=_duration_value, metavar="START:END")
+    create.add_argument("--video-codec")
+    create.add_argument("--audio-codec")
+    create.add_argument("--encoding-profile", choices=tuple(ENCODING_PROFILES))
+    create.add_argument("--crf", type=int)
+    create.add_argument("--preset")
+    create.add_argument(
+        "--flip",
+        choices=("horizontal", "vertical"),
+        action="append",
+    )
+    create.add_argument("--rotate", type=int, choices=(0, 90, 180, 270))
+    create.add_argument("--log-file", type=Path)
+    for name in ("list", "show", "delete"):
+        command = commands.add_parser(name, help=f"{name} saved configurations")
+        if name != "list":
+            command.add_argument("name")
+    return parser
+
+
+def _configuration_command(argv: Sequence[str]) -> int:
+    parser = _configuration_parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "create":
+            if args.duration is not None and (
+                args.start_time is not None or args.end_time is not None
+            ):
+                parser.error("--duration cannot be combined with --start-time or --end-time.")
+            settings: dict[str, object] = {}
+            for key in (
+                "region",
+                "region_percent",
+                "position",
+                "start_time",
+                "end_time",
+                "video_codec",
+                "audio_codec",
+                "encoding_profile",
+                "crf",
+                "preset",
+                "flip",
+                "rotate",
+            ):
+                value = getattr(args, key)
+                if value is not None:
+                    settings[key] = value
+            if args.aspect_ratio is not None:
+                settings["aspect_ratio"] = (
+                    f"{args.aspect_ratio.numerator}:{args.aspect_ratio.denominator}"
+                )
+            if args.resize is not None:
+                settings["resize"] = list(args.resize)
+            if args.duration is not None:
+                settings["duration"] = f"{args.duration[0]}:{args.duration[1]}"
+            if args.log_file is not None:
+                settings["log_file"] = str(args.log_file)
+            path = save_configuration(args.name, settings, overwrite=args.force)
+            print(f"Created configuration {args.name!r}: {path}")
+        elif args.command == "list":
+            names = list_configurations()
+            print("\n".join(names) if names else "No saved configurations.")
+        elif args.command == "show":
+            print(json.dumps(load_configuration(args.name), indent=2))
+        else:
+            delete_configuration(args.name)
+            print(f"Deleted configuration {args.name!r}.")
+    except ConfigError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _apply_configuration_defaults(
+    args: argparse.Namespace, settings: dict[str, object]
+) -> None:
+    cli_crop_supplied = any(
+        getattr(args, key) is not None
+        for key in ("aspect_ratio", "region", "region_percent")
+    )
+    cli_duration_supplied = args.duration is not None
+    cli_time_bound_supplied = (
+        args.start_time is not None or args.end_time is not None
+    )
+    cli_region_supplied = args.region is not None or args.region_percent is not None
+    for key, value in settings.items():
+        if cli_crop_supplied and key in {
+            "aspect_ratio",
+            "region",
+            "region_percent",
+        }:
+            continue
+        if cli_region_supplied and key == "position":
+            continue
+        if cli_duration_supplied and key in {"start_time", "end_time", "duration"}:
+            continue
+        if cli_time_bound_supplied and key == "duration":
+            continue
+        if getattr(args, key, None) is not None:
+            continue
+        if key == "aspect_ratio":
+            value = parse_aspect_ratio(str(value))
+        elif key in {"region", "region_percent"}:
+            if value and not isinstance(value[0], list):
+                value = [value]
+        elif key == "resize":
+            value = tuple(value)
+        elif key == "duration":
+            value = _duration_value(str(value))
+        elif key == "log_file":
+            value = Path(str(value)).expanduser()
+        setattr(args, key, value)
+    args.video_codec = args.video_codec or "libx264"
+    args.audio_codec = args.audio_codec or "copy"
+    args.encoding_profile = args.encoding_profile or "balanced"
+
+
+def _configure_logging(log_file: Path | None) -> logging.Logger:
+    path = (
+        log_file.expanduser()
+        if log_file is not None
+        else Path.cwd() / "logs" / "video-crop.log"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    logger = logging.getLogger("video_crop.cli")
+    for handler in logger.handlers[:]:
+        logger.removeHandler(handler)
+        handler.close()
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    handler = logging.FileHandler(path, encoding="utf-8")
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    )
+    logger.addHandler(handler)
+    return logger
 
 
 def _metadata_json(info: VideoInfo) -> str:
@@ -506,16 +682,44 @@ def _print_dry_run(plans: Sequence[CropPlan]) -> None:
         _print_plan(plan, number if len(plans) > 1 else None)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def _main(argv: Sequence[str] | None = None) -> int:
+    cli_args = list(sys.argv[1:] if argv is None else argv)
+    if cli_args and cli_args[0] == "config":
+        return _configuration_command(cli_args[1:])
     parser = _parser()
-    args = parser.parse_args(argv)
+    config_parser = argparse.ArgumentParser(add_help=False)
+    config_parser.add_argument("--config")
+    config_args, _ = config_parser.parse_known_args(cli_args)
+    try:
+        settings = (
+            load_configuration(config_args.config)
+            if config_args.config is not None
+            else {}
+        )
+    except ConfigError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    args = parser.parse_args(cli_args)
+    _apply_configuration_defaults(args, settings)
+    try:
+        logger = _configure_logging(args.log_file)
+    except OSError as error:
+        print(f"error: Could not configure logging: {error}", file=sys.stderr)
+        return 2
+    logger.info(
+        "Starting video crop (input=%s, configuration=%s)",
+        args.input,
+        args.config or "default",
+    )
     cropper = VideoCropper()
 
     try:
         if args.info and args.dry_run:
             parser.error("--dry-run cannot be combined with --info.")
         if args.info:
-            print(_metadata_json(cropper.probe(args.input)))
+            info = cropper.probe(args.input)
+            print(_metadata_json(info))
+            logger.info("Read video metadata for %s", args.input)
             return 0
         if args.job is not None:
             if args.region or args.region_percent or args.aspect_ratio is not None:
@@ -541,6 +745,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     for index, request in enumerate(requests, start=1)
                 ]
                 _print_dry_run(plans)
+                logger.info("Validated %d dry-run crop job(s)", len(plans))
                 return 0
             outputs = cropper.crop_many(
                 args.input,
@@ -571,6 +776,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     request.flip,
                     request.rotate,
                 )
+                logger.info("Created crop output: %s", output)
             return 0
 
         region_arguments = args.region or args.region_percent
@@ -676,6 +882,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     )
                 ]
             _print_dry_run(plans)
+            logger.info("Validated %d dry-run crop job(s)", len(plans))
             return 0
 
         if len(regions) > 1:
@@ -714,6 +921,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.flip or (),
                     args.rotate or 0,
                 )
+                logger.info("Created crop output: %s", output)
             return 0
 
         region = regions[0]
@@ -741,9 +949,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         output_info = cropper.probe(output)
     except VideoCropError as error:
+        logger.error("Video crop failed: %s", error)
         print(f"error: {error}", file=sys.stderr)
         return 2
 
+    logger.info("Created crop output: %s", output)
     _print_result(
         args.input,
         output,
@@ -756,6 +966,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.rotate or 0,
     )
     return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    finally:
+        logger = logging.getLogger("video_crop.cli")
+        for handler in logger.handlers[:]:
+            logger.removeHandler(handler)
+            handler.close()
 
 
 if __name__ == "__main__":

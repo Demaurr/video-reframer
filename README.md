@@ -162,6 +162,39 @@ Specify `--crf` or `--preset` to override either profile setting; the
 `--encoding-profile` and those individual settings are also available per job.
 Audio remains stream-copied by default.
 
+## Named configurations and logs
+
+Save reusable crop and encoding settings under a name. Configurations can
+include a crop region or aspect ratio, position, time bounds, resize, codecs,
+encoding profile, CRF/preset overrides, flips, rotation, and a log-file path:
+
+```powershell
+video-crop config create socials `
+    --aspect-ratio 9:16 --position top `
+    --start-time 1 --end-time 8 `
+    --encoding-profile small `
+    --log-file logs/socials.log
+
+video-crop config list
+video-crop config show socials
+video-crop input.mp4 --config socials --output vertical.mp4
+```
+
+Command-line options override saved values. For example, pass a different
+`--region` or `--encoding-profile` when applying a configuration to customize
+that run. Use `video-crop config create socials --force ...` to replace an
+existing configuration, or `video-crop config delete socials` to remove it.
+Configurations are stored as readable JSON files in the user's configuration
+directory (`%APPDATA%\video-crop\configs` on Windows, or
+`~/.config/video-crop/configs` on other platforms). Set
+`VIDEO_CROP_CONFIG_HOME` to use a different directory.
+
+Each crop command writes an operation log to `logs/video-crop.log` under the
+current working directory. Supply `--log-file PATH` to select another file;
+the option can also be saved in a named configuration. Parent directories are
+created automatically. `--log-file` on the command line overrides the saved
+log path.
+
 ## Desktop test application
 
 Launch the Tkinter-based tester with:
