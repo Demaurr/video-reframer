@@ -7,3 +7,4 @@ tests/videos/cropped.mp4
 tests/videos/*_cropped.mp4
 tests/videos/generated/**/*.mp4
 *.mp4
+logs/
