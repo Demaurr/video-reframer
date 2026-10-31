@@ -36,6 +36,51 @@ def test_center_crop_respects_ratio_and_even_dimensions() -> None:
     assert region == CropRegion(420, 0, 1080, 1080)
 
 
+@pytest.mark.parametrize(
+    ("position", "expected"),
+    [
+        ("center", CropRegion(420, 0, 1080, 1080)),
+        ("top", CropRegion(420, 0, 1080, 1080)),
+        ("bottom", CropRegion(420, 0, 1080, 1080)),
+        ("left", CropRegion(0, 0, 1080, 1080)),
+        ("right", CropRegion(840, 0, 1080, 1080)),
+        ("top-left", CropRegion(0, 0, 1080, 1080)),
+        ("top-right", CropRegion(840, 0, 1080, 1080)),
+        ("bottom-left", CropRegion(0, 0, 1080, 1080)),
+        ("bottom-right", CropRegion(840, 0, 1080, 1080)),
+    ],
+)
+def test_aspect_crop_horizontal_anchors(
+    position: str, expected: CropRegion
+) -> None:
+    assert calculate_center_crop(1920, 1080, "1:1", position=position) == expected
+
+
+@pytest.mark.parametrize(
+    ("position", "expected_y"),
+    [
+        ("center", 420),
+        ("top", 0),
+        ("bottom", 840),
+        ("left", 420),
+        ("right", 420),
+        ("top-left", 0),
+        ("top-right", 0),
+        ("bottom-left", 840),
+        ("bottom-right", 840),
+    ],
+)
+def test_aspect_crop_vertical_anchors(position: str, expected_y: int) -> None:
+    region = calculate_center_crop(1080, 1920, "1:1", position=position)
+
+    assert region.y == expected_y
+
+
+def test_aspect_crop_rejects_unknown_anchor() -> None:
+    with pytest.raises(CropValidationError, match="Invalid crop position"):
+        calculate_center_crop(1920, 1080, "1:1", position="middle")  # type: ignore[arg-type]
+
+
 def test_center_crop_accounts_for_sample_aspect_ratio() -> None:
     region = calculate_center_crop(
         720, 576, "16:9", sample_aspect_ratio=Fraction(16, 15)

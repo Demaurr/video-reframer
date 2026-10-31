@@ -82,7 +82,7 @@ def _parser() -> argparse.ArgumentParser:
     crop.add_argument(
         "--aspect-ratio",
         type=_aspect_value,
-        help="center crop to a ratio such as 16:9, 9:16, 1:1, or 4:3",
+        help="crop to a ratio such as 16:9, 9:16, 1:1, or 4:3",
     )
     crop.add_argument(
         "--region",
@@ -99,6 +99,21 @@ def _parser() -> argparse.ArgumentParser:
         help="crop rectangle as percentages of frame width/height (0-100)",
     )
     parser.add_argument("--resize", type=_resize_value, metavar="WIDTHxHEIGHT")
+    parser.add_argument(
+        "--position",
+        choices=(
+            "center",
+            "top",
+            "bottom",
+            "left",
+            "right",
+            "top-left",
+            "top-right",
+            "bottom-left",
+            "bottom-right",
+        ),
+        help="anchor for an aspect-ratio crop (default: center)",
+    )
     parser.add_argument(
         "--start-time",
         type=_time_value,
@@ -228,6 +243,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error(
                 "provide --region, --region-percent, or --aspect-ratio."
             )
+        if args.position is not None and args.aspect_ratio is None:
+            parser.error("--position can only be used with --aspect-ratio.")
 
         source_info = cropper.probe(args.input)
         region = CropRegion(*args.region) if args.region is not None else None
@@ -243,6 +260,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 source_info.height,
                 args.aspect_ratio,
                 source_info.sample_aspect_ratio,
+                position=args.position or "center",
             )
         start_time = args.start_time
         end_time = args.end_time
@@ -251,7 +269,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         output = cropper.crop(
             args.input,
             args.output,
-            region,
+            None if args.aspect_ratio is not None else region,
+            aspect_ratio=args.aspect_ratio,
             resize=args.resize,
             video_codec=args.video_codec,
             crf=args.crf,
@@ -261,6 +280,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             progress_callback=_print_progress,
             start_time=start_time,
             end_time=end_time,
+            position=args.position or "center",
         )
         output_info = cropper.probe(output)
     except VideoCropError as error:

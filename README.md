@@ -77,6 +77,28 @@ video-crop input.mp4 --aspect-ratio 9:16 --output vertical.mp4
 video-crop input.mp4 --aspect-ratio 1:1 --resize 1080x1080 --output square.mp4
 ```
 
+Position an aspect-ratio crop using an anchor. Anchors are `center`, `top`,
+`bottom`, `left`, `right`, `top-left`, `top-right`, `bottom-left`, and
+`bottom-right`. An axis not specified by the anchor remains centered:
+
+```powershell
+video-crop input.mp4 --aspect-ratio 9:16 --position top --output vertical-top.mp4
+```
+
+## Desktop test application
+
+Launch the Tkinter-based tester with:
+
+```powershell
+python -m video_crop.desktop.main
+```
+
+The UI uses the same Python crop API as the CLI. It provides source metadata
+and a frame preview with the crop overlay, pixel/percentage/aspect-ratio crop
+settings, position anchors, time bounds, resizing, encoding options, and live
+progress. Tkinter is included with many Python installations; FFmpeg and
+FFprobe must be available on `PATH`.
+
 Inspect metadata without cropping:
 
 ```powershell
@@ -89,7 +111,8 @@ streams are copied without re-encoding. Use `--video-codec`, `--audio-codec`,
 replaced unless `--overwrite` is supplied.
 
 Crop coordinates refer to the displayed frame after right-angle rotation is
-applied. Aspect-ratio crops account for sample aspect ratio and are centered.
+applied. Aspect-ratio crops account for sample aspect ratio and are centered
+unless a different `--position` anchor is specified.
 When using the default H.264 encoder, output width and height must be even for
 the default 4:2:0 pixel format; invalid output sizes are rejected with a
 corrective message. `--resize` specifies the exact output pixel dimensions and

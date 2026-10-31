@@ -7,6 +7,17 @@ from video_crop.exceptions import CropValidationError
 from video_crop.models import CropRegion
 
 _ASPECT_RATIO_PATTERN = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$")
+_CROP_POSITIONS = {
+    "center",
+    "top",
+    "bottom",
+    "left",
+    "right",
+    "top-left",
+    "top-right",
+    "bottom-left",
+    "bottom-right",
+}
 
 
 def parse_aspect_ratio(value: str | Fraction) -> Fraction:
@@ -37,6 +48,7 @@ def calculate_center_crop(
     aspect_ratio: str | Fraction,
     sample_aspect_ratio: Fraction = Fraction(1, 1),
     alignment: int = 2,
+    position: str = "center",
 ) -> CropRegion:
     if frame_width <= 0 or frame_height <= 0:
         raise CropValidationError("Frame dimensions must be greater than zero.")
@@ -44,6 +56,11 @@ def calculate_center_crop(
         raise CropValidationError("Sample aspect ratio must be greater than zero.")
     if alignment <= 0:
         raise CropValidationError("Crop alignment must be greater than zero.")
+    if position not in _CROP_POSITIONS:
+        raise CropValidationError(
+            f"Invalid crop position {position!r}; choose from "
+            f"{', '.join(sorted(_CROP_POSITIONS))}."
+        )
 
     target_ratio = parse_aspect_ratio(aspect_ratio)
     target_pixel_ratio = target_ratio / sample_aspect_ratio
@@ -61,10 +78,23 @@ def calculate_center_crop(
             "The requested aspect ratio is too small for the source frame."
         )
 
-    x = ((frame_width - crop_width) // 2)
-    y = ((frame_height - crop_height) // 2)
-    x -= x % alignment
-    y -= y % alignment
+    horizontal_space = frame_width - crop_width
+    vertical_space = frame_height - crop_height
+    if position in {"left", "top-left", "bottom-left"}:
+        x = 0
+    elif position in {"right", "top-right", "bottom-right"}:
+        x = horizontal_space
+    else:
+        x = (horizontal_space // 2)
+        x -= x % alignment
+
+    if position in {"top", "top-left", "top-right"}:
+        y = 0
+    elif position in {"bottom", "bottom-left", "bottom-right"}:
+        y = vertical_space
+    else:
+        y = (vertical_space // 2)
+        y -= y % alignment
     return CropRegion(x=x, y=y, width=crop_width, height=crop_height)
 
 

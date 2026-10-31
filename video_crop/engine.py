@@ -49,6 +49,7 @@ class VideoCropper:
         progress_callback: Callable[[CropProgress], None] | None = None,
         start_time: float | None = None,
         end_time: float | None = None,
+        position: str = "center",
     ) -> Path:
         if (region is None) == (aspect_ratio is None):
             raise CropValidationError(
@@ -138,6 +139,11 @@ class VideoCropper:
                 info.height,
                 parse_aspect_ratio(aspect_ratio),
                 info.sample_aspect_ratio,
+                position=position,
+            )
+        elif position != "center":
+            raise CropValidationError(
+                "Crop position anchors can only be used with an aspect ratio."
             )
         validate_region(region, info.width, info.height)
 

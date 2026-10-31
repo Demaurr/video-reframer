@@ -166,6 +166,36 @@ def test_cli_crops_using_relative_percentages(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
     reason="FFmpeg and FFprobe are required for integration tests",
 )
+def test_cli_accepts_aspect_ratio_position(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from video_crop.cli.main import main
+
+    output = tmp_path / "top-square.mp4"
+    result = main(
+        [
+            str(SAMPLE_VIDEO),
+            "--aspect-ratio",
+            "1:1",
+            "--position",
+            "top",
+            "--preset",
+            "ultrafast",
+            "--output",
+            str(output),
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert result == 0
+    assert "x=0, y=0, width=720, height=720" in captured.out
+    assert output.exists()
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="FFmpeg and FFprobe are required for integration tests",
+)
 def test_crop_trims_requested_time_interval_and_preserves_audio(
     tmp_path: Path,
 ) -> None:
