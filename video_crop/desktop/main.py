@@ -53,6 +53,7 @@ class CropTester:
         self.preview_photo: tk.PhotoImage | None = None
         self.preview_size = (0, 0)
         self.preview_origin = (0, 0)
+        self.preview_image_id: int | None = None
         self.preview_mode = "source"
         self.preview_plan: CropPlan | None = None
         self.saved_regions: list[CropRequest] = []
@@ -60,6 +61,8 @@ class CropTester:
         self.drag_start: tuple[int, int] | None = None
         self.drag_region: CropRegion | None = None
         self.seek_after_id: str | None = None
+        self.canvas_resize_after_id: str | None = None
+        self.preview_resize_pending = False
         self.frame_request_id = 0
 
         self.input_var = tk.StringVar()
@@ -160,6 +163,7 @@ class CropTester:
             highlightthickness=0,
         )
         self.canvas.grid(row=1, column=0, sticky="nsew")
+        self.canvas.bind("<Configure>", self._canvas_resized)
         self.canvas.bind("<ButtonPress-1>", self._begin_crop_drag)
         self.canvas.bind("<B1-Motion>", self._update_crop_drag)
         self.canvas.bind("<ButtonRelease-1>", self._finish_crop_drag)
@@ -380,23 +384,41 @@ class CropTester:
         if self.seek_after_id is not None:
             self.root.after_cancel(self.seek_after_id)
             self.seek_after_id = None
+        if self.canvas_resize_after_id is not None:
+            self.root.after_cancel(self.canvas_resize_after_id)
+            self.canvas_resize_after_id = None
+        self.preview_resize_pending = False
         self._set_busy(True, "Loading video...")
+        canvas_width = max(1, self.canvas.winfo_width())
+        canvas_height = max(1, self.canvas.winfo_height())
 
         def worker() -> None:
             try:
                 info = self.cropper.probe(source)
-                ppm = self._read_preview_frame(source, 0)
+                ppm = self._read_preview_frame(
+                    source, 0, canvas_width, canvas_height
+                )
                 self.events.put(("loaded", (info, ppm)))
             except (OSError, subprocess.SubprocessError, VideoCropError) as error:
                 self.events.put(("error", str(error)))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _read_preview_frame(self, source: Path, timestamp: float) -> bytes:
-        return self._read_processed_frame(source, timestamp)
+    def _read_preview_frame(
+        self, source: Path, timestamp: float, max_width: int, max_height: int
+    ) -> bytes:
+        return self._read_processed_frame(
+            source, timestamp, max_width=max_width, max_height=max_height
+        )
 
     def _read_processed_frame(
-        self, source: Path, timestamp: float, plan: CropPlan | None = None
+        self,
+        source: Path,
+        timestamp: float,
+        plan: CropPlan | None = None,
+        *,
+        max_width: int = 600,
+        max_height: int = 460,
     ) -> bytes:
         filters: list[str] = []
         if plan is not None:
@@ -425,7 +447,9 @@ class CropTester:
                         "setsar=1",
                     ]
                 )
-        filters.append("scale=600:460:force_original_aspect_ratio=decrease")
+        filters.append(
+            f"scale={max_width}:{max_height}:force_original_aspect_ratio=decrease"
+        )
         command = [
             self.cropper.ffmpeg_path,
             "-hide_banner",
@@ -521,15 +545,61 @@ class CropTester:
         preview_plan = self.preview_plan if self.preview_mode == "output" else None
         self.frame_request_id += 1
         request_id = self.frame_request_id
+        canvas_width = max(1, self.canvas.winfo_width())
+        canvas_height = max(1, self.canvas.winfo_height())
 
         def worker() -> None:
             try:
-                ppm = self._read_processed_frame(source, timestamp, preview_plan)
+                ppm = self._read_processed_frame(
+                    source,
+                    timestamp,
+                    preview_plan,
+                    max_width=canvas_width,
+                    max_height=canvas_height,
+                )
                 self.events.put(("frame", (request_id, ppm)))
             except (OSError, subprocess.SubprocessError) as error:
                 self.events.put(("frame-error", (request_id, str(error))))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _center_preview(self) -> None:
+        canvas_width = self.canvas.winfo_width()
+        canvas_height = self.canvas.winfo_height()
+        self.preview_origin = (
+            (canvas_width - self.preview_size[0]) // 2,
+            (canvas_height - self.preview_size[1]) // 2,
+        )
+        if self.preview_image_id is not None:
+            self.canvas.coords(self.preview_image_id, *self.preview_origin)
+            self._refresh_crop_overlay()
+
+    def _canvas_resized(self, event: tk.Event) -> None:
+        if self.preview_photo is not None:
+            self.preview_origin = (
+                (event.width - self.preview_size[0]) // 2,
+                (event.height - self.preview_size[1]) // 2,
+            )
+            if self.preview_image_id is not None:
+                self.canvas.coords(self.preview_image_id, *self.preview_origin)
+                self._refresh_crop_overlay()
+        if self.video_info is None:
+            if self.busy:
+                self.preview_resize_pending = True
+            return
+        self.preview_resize_pending = True
+        if self.canvas_resize_after_id is not None:
+            self.root.after_cancel(self.canvas_resize_after_id)
+        self.canvas_resize_after_id = self.root.after(
+            150, self._refresh_preview_after_resize
+        )
+
+    def _refresh_preview_after_resize(self) -> None:
+        self.canvas_resize_after_id = None
+        if not self.preview_resize_pending or self.video_info is None or self.busy:
+            return
+        self.preview_resize_pending = False
+        self._request_preview_frame(self.playhead_var.get())
 
     def _mark_start(self) -> None:
         self.start_var.set(f"{self.playhead_var.get():.3f}".rstrip("0").rstrip("."))
@@ -1159,6 +1229,14 @@ class CropTester:
         timeline_state = "disabled" if busy else "normal"
         self.timeline_scale.configure(state=timeline_state)
         self.status_var.set(message)
+        if (
+            not busy
+            and self.preview_resize_pending
+            and self.canvas_resize_after_id is None
+        ):
+            self.canvas_resize_after_id = self.root.after(
+                150, self._refresh_preview_after_resize
+            )
 
     def _poll_events(self) -> None:
         while True:
@@ -1185,19 +1263,15 @@ class CropTester:
                     self.preview_photo.width(),
                     self.preview_photo.height(),
                 )
-                canvas_width = int(self.canvas.cget("width"))
-                canvas_height = int(self.canvas.cget("height"))
-                self.preview_origin = (
-                    (canvas_width - self.preview_size[0]) // 2,
-                    (canvas_height - self.preview_size[1]) // 2,
-                )
                 self.canvas.delete("all")
                 self.preview_image_id = self.canvas.create_image(
-                    *self.preview_origin,
+                    0,
+                    0,
                     image=self.preview_photo,
                     anchor="nw",
                     tags="preview",
                 )
+                self._center_preview()
                 self.metadata_var.set(
                     f"{info.width}x{info.height} | {info.duration:.2f} s | "
                     f"{info.frame_rate} fps | video {info.video_codec} | "
@@ -1227,17 +1301,10 @@ class CropTester:
                     self.preview_photo.width(),
                     self.preview_photo.height(),
                 )
-                canvas_width = int(self.canvas.cget("width"))
-                canvas_height = int(self.canvas.cget("height"))
-                self.preview_origin = (
-                    (canvas_width - self.preview_size[0]) // 2,
-                    (canvas_height - self.preview_size[1]) // 2,
-                )
-                self.canvas.coords(self.preview_image_id, *self.preview_origin)
                 self.canvas.itemconfigure(
                     self.preview_image_id, image=self.preview_photo
                 )
-                self._refresh_crop_overlay()
+                self._center_preview()
             elif event == "frame-error":
                 request_id, error = payload
                 if request_id == self.frame_request_id:
