@@ -10,6 +10,7 @@ from typing import Sequence
 from video_crop.engine import VideoCropper
 from video_crop.exceptions import CropValidationError, VideoCropError
 from video_crop.models import CropPlan, CropProgress, CropRegion, CropRequest, VideoInfo
+from video_crop.profiles import ENCODING_PROFILES, encoding_profile_settings
 from video_crop.validators import (
     calculate_center_crop,
     parse_aspect_ratio,
@@ -105,6 +106,7 @@ def _job_request(
         "audio_codec",
         "crf",
         "preset",
+        "encoding_profile",
         "start_time",
         "end_time",
         "duration",
@@ -212,8 +214,16 @@ def _job_request(
 
     video_codec = job.get("video_codec", args.video_codec)
     audio_codec = job.get("audio_codec", args.audio_codec)
+    encoding_profile = job.get("encoding_profile", args.encoding_profile)
+    if not isinstance(encoding_profile, str):
+        raise CropValidationError("Job encoding_profile must be a string.")
+    profile_crf, profile_preset = encoding_profile_settings(encoding_profile)
     preset = job.get("preset", args.preset)
     crf = job.get("crf", args.crf)
+    if preset is None:
+        preset = profile_preset
+    if crf is None:
+        crf = profile_crf
     if not isinstance(video_codec, str) or not isinstance(audio_codec, str):
         raise CropValidationError("Job video_codec and audio_codec must be strings.")
     if not isinstance(preset, str):
@@ -243,6 +253,7 @@ def _job_request(
         audio_codec=audio_codec,
         crf=crf,
         preset=preset,
+        encoding_profile=encoding_profile,
         start_time=start_time,
         end_time=end_time,
         flip=flip,
@@ -331,8 +342,21 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--video-codec", default="libx264")
     parser.add_argument("--audio-codec", default="copy")
-    parser.add_argument("--crf", type=int, default=18)
-    parser.add_argument("--preset", default="medium")
+    parser.add_argument(
+        "--encoding-profile",
+        choices=tuple(ENCODING_PROFILES),
+        default="balanced",
+        help="encoding tradeoff: fast processing, balanced quality, or smaller file",
+    )
+    parser.add_argument(
+        "--crf",
+        type=int,
+        help="override the CRF quality value selected by --encoding-profile",
+    )
+    parser.add_argument(
+        "--preset",
+        help="override the FFmpeg preset selected by --encoding-profile",
+    )
     parser.add_argument(
         "--flip",
         choices=("horizontal", "vertical"),
@@ -466,7 +490,8 @@ def _print_plan(plan: CropPlan, number: int | None = None) -> None:
     )
     print(
         f"  Encoding: video={plan.video_codec}, audio={plan.audio_codec}, "
-        f"CRF={plan.crf}, preset={plan.preset}"
+        f"CRF={plan.crf}, preset={plan.preset}, "
+        f"profile={plan.encoding_profile}"
     )
     if plan.flip or plan.rotate:
         transforms = [f"flip {direction}" for direction in plan.flip]
@@ -608,6 +633,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     video_codec=args.video_codec,
                     crf=args.crf,
                     preset=args.preset,
+                    encoding_profile=args.encoding_profile,
                     audio_codec=args.audio_codec,
                     start_time=start_time,
                     end_time=end_time,
@@ -667,6 +693,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 video_codec=args.video_codec,
                 crf=args.crf,
                 preset=args.preset,
+                encoding_profile=args.encoding_profile,
                 audio_codec=args.audio_codec,
                 overwrite=args.overwrite,
                 progress_callback=_print_progress,
@@ -702,6 +729,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             video_codec=args.video_codec,
             crf=args.crf,
             preset=args.preset,
+            encoding_profile=args.encoding_profile,
             audio_codec=args.audio_codec,
             overwrite=args.overwrite,
             progress_callback=_print_progress,

@@ -13,6 +13,7 @@ from video_crop.exceptions import (
 )
 from video_crop.models import CropPlan, CropProgress, CropRegion, CropRequest, VideoInfo
 from video_crop.probe import probe_video
+from video_crop.profiles import encoding_profile_settings
 from video_crop.validators import (
     calculate_center_crop,
     parse_aspect_ratio,
@@ -103,12 +104,17 @@ class VideoCropper:
             raise CropValidationError("Video codec cannot be empty.")
         if not request.audio_codec.strip():
             raise CropValidationError("Audio codec cannot be empty.")
-        if not request.preset.strip() or request.preset.startswith("-"):
+        profile_crf, profile_preset = encoding_profile_settings(
+            request.encoding_profile
+        )
+        crf = request.crf if request.crf is not None else profile_crf
+        preset = request.preset if request.preset is not None else profile_preset
+        if not isinstance(preset, str) or not preset.strip() or preset.startswith("-"):
             raise CropValidationError("Preset must be a non-empty preset name.")
         if (
-            isinstance(request.crf, bool)
-            or not isinstance(request.crf, int)
-            or not 0 <= request.crf <= 51
+            isinstance(crf, bool)
+            or not isinstance(crf, int)
+            or not 0 <= crf <= 51
         ):
             raise CropValidationError("CRF must be an integer between 0 and 51.")
         if request.resize is not None and (
@@ -195,8 +201,9 @@ class VideoCropper:
             duration_seconds=duration,
             video_codec=request.video_codec,
             audio_codec=request.audio_codec,
-            crf=request.crf,
-            preset=request.preset,
+            crf=crf,
+            preset=preset,
+            encoding_profile=request.encoding_profile,
             flip=request.flip,
             rotate=request.rotate,
         )
@@ -210,8 +217,9 @@ class VideoCropper:
         aspect_ratio: str | Fraction | None = None,
         resize: tuple[int, int] | None = None,
         video_codec: str = "libx264",
-        crf: int = 18,
-        preset: str = "medium",
+        crf: int | None = None,
+        preset: str | None = None,
+        encoding_profile: str = "balanced",
         audio_codec: str = "copy",
         overwrite: bool = False,
         progress_callback: Callable[[CropProgress], None] | None = None,
@@ -231,6 +239,7 @@ class VideoCropper:
                 video_codec=video_codec,
                 crf=crf,
                 preset=preset,
+                encoding_profile=encoding_profile,
                 audio_codec=audio_codec,
                 start_time=start_time,
                 end_time=end_time,
@@ -415,8 +424,9 @@ class VideoCropper:
         output_extension: str = ".mp4",
         resize: tuple[int, int] | None = None,
         video_codec: str = "libx264",
-        crf: int = 18,
-        preset: str = "medium",
+        crf: int | None = None,
+        preset: str | None = None,
+        encoding_profile: str = "balanced",
         audio_codec: str = "copy",
         overwrite: bool = False,
         progress_callback: Callable[[CropProgress], None] | None = None,
@@ -479,6 +489,7 @@ class VideoCropper:
                     video_codec=video_codec,
                     crf=crf,
                     preset=preset,
+                    encoding_profile=encoding_profile,
                     audio_codec=audio_codec,
                     start_time=start_time,
                     end_time=end_time,
@@ -530,6 +541,7 @@ class VideoCropper:
                 video_codec=request.video_codec,
                 crf=request.crf,
                 preset=request.preset,
+                encoding_profile=request.encoding_profile,
                 audio_codec=request.audio_codec,
                 overwrite=overwrite,
                 start_time=request.start_time,

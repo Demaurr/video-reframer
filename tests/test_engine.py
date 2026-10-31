@@ -93,10 +93,66 @@ def test_plan_resolves_aspect_ratio_crop_and_missing_output_directory(
     assert not output.parent.exists()
 
 
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="FFmpeg and FFprobe are required for integration tests",
+)
+@pytest.mark.parametrize(
+    ("profile", "crf", "preset"),
+    [
+        ("fast", 23, "ultrafast"),
+        ("balanced", 18, "medium"),
+        ("small", 24, "slow"),
+    ],
+)
+def test_plan_resolves_encoding_profiles(
+    tmp_path: Path, profile: str, crf: int, preset: str
+) -> None:
+    plan = VideoCropper().plan(
+        SAMPLE_VIDEO,
+        tmp_path / f"{profile}.mp4",
+        CropRequest(
+            region=CropRegion(0, 0, 360, 640),
+            encoding_profile=profile,
+        ),
+    )
+
+    assert (plan.crf, plan.preset, plan.encoding_profile) == (
+        crf,
+        preset,
+        profile,
+    )
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="FFmpeg and FFprobe are required for integration tests",
+)
+def test_encoding_profile_allows_crf_and_preset_overrides(tmp_path: Path) -> None:
+    plan = VideoCropper().plan(
+        SAMPLE_VIDEO,
+        tmp_path / "overridden.mp4",
+        CropRequest(
+            region=CropRegion(0, 0, 360, 640),
+            encoding_profile="fast",
+            crf=20,
+            preset="slow",
+        ),
+    )
+
+    assert (plan.crf, plan.preset, plan.encoding_profile) == (20, "slow", "fast")
+
+
 @pytest.mark.parametrize(
     ("crop_request", "message"),
     [
         (CropRequest(region=CropRegion(0, 0, 360, 640), video_codec=" "), "codec"),
+        (
+            CropRequest(
+                region=CropRegion(0, 0, 360, 640), encoding_profile="unknown"
+            ),
+            "Encoding profile",
+        ),
         (CropRequest(region=CropRegion(0, 0, 360, 640), crf=52), "CRF"),
         (CropRequest(region=CropRegion(0, 0, 360, 640), resize=(0, 320)), "Resize"),
         (
@@ -559,6 +615,46 @@ def test_cli_dry_run_validates_and_displays_single_crop_without_encoding(
     assert "Interval: 00:01.0 to 00:04.0" in captured.out
     assert f"Output: {output.resolve()} (180x320)" in captured.out
     assert "video=libx264, audio=copy, CRF=18, preset=medium" in captured.out
+    assert not output.exists()
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="FFmpeg and FFprobe are required for integration tests",
+)
+def test_cli_dry_run_uses_encoding_profile_and_explicit_overrides(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from video_crop.cli.main import main
+
+    def fail_if_called(*args: object, **kwargs: object) -> None:
+        raise AssertionError("dry run must not encode")
+
+    monkeypatch.setattr(VideoCropper, "crop", fail_if_called)
+    output = tmp_path / "planned-small.mp4"
+    result = main(
+        [
+            str(SAMPLE_VIDEO),
+            "--region",
+            "0",
+            "0",
+            "360",
+            "640",
+            "--encoding-profile",
+            "small",
+            "--crf",
+            "25",
+            "--output",
+            str(output),
+            "--dry-run",
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert result == 0
+    assert "CRF=25, preset=slow, profile=small" in captured.out
     assert not output.exists()
 
 

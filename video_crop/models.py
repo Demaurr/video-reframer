@@ -28,8 +28,9 @@ class CropRequest:
     aspect_ratio: str | Fraction | None = None
     resize: tuple[int, int] | None = None
     video_codec: str = "libx264"
-    crf: int = 18
-    preset: str = "medium"
+    crf: int | None = None
+    preset: str | None = None
+    encoding_profile: str = "balanced"
     audio_codec: str = "copy"
     start_time: float | None = None
     end_time: float | None = None
@@ -82,6 +83,7 @@ class CropPlan:
     audio_codec: str
     crf: int
     preset: str
+    encoding_profile: str
     flip: tuple[str, ...]
     rotate: int
 

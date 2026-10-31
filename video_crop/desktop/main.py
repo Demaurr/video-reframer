@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 from video_crop.engine import VideoCropper
 from video_crop.exceptions import VideoCropError
 from video_crop.models import CropPlan, CropProgress, CropRegion, CropRequest, VideoInfo
+from video_crop.profiles import ENCODING_PROFILES, encoding_profile_settings
 from video_crop.validators import (
     calculate_center_crop,
     parse_aspect_ratio,
@@ -83,6 +84,7 @@ class CropTester:
         self.audio_codec_var = tk.StringVar(value="copy")
         self.crf_var = tk.StringVar(value="18")
         self.preset_var = tk.StringVar(value="medium")
+        self.encoding_profile_var = tk.StringVar(value="balanced")
         self.flip_var = tk.StringVar(value="none")
         self.rotate_var = tk.StringVar(value="0")
         self.metadata_var = tk.StringVar(value="Choose a video to inspect its metadata.")
@@ -283,22 +285,42 @@ class CropTester:
         self._add_entry(options, 3, "Resize (WxH)", self.resize_var)
         self._add_entry(options, 4, "Video codec", self.codec_var)
         self._add_entry(options, 5, "Audio codec", self.audio_codec_var)
-        self._add_entry(options, 6, "CRF", self.crf_var)
-        self._add_entry(options, 7, "Preset", self.preset_var)
-        ttk.Label(options, text="Flip").grid(row=8, column=0, sticky="w", pady=3)
+        ttk.Label(options, text="Encoding profile").grid(
+            row=6, column=0, sticky="w", pady=3
+        )
+        ttk.Combobox(
+            options,
+            textvariable=self.encoding_profile_var,
+            values=tuple(ENCODING_PROFILES),
+            state="readonly",
+        ).grid(row=6, column=1, sticky="ew", pady=3)
+        ttk.Label(options, text="CRF").grid(row=7, column=0, sticky="w", pady=3)
+        ttk.Entry(options, textvariable=self.crf_var).grid(
+            row=7, column=1, sticky="ew", pady=3
+        )
+        ttk.Label(options, text="FFmpeg preset").grid(
+            row=8, column=0, sticky="w", pady=3
+        )
+        ttk.Entry(options, textvariable=self.preset_var).grid(
+            row=8, column=1, sticky="ew", pady=3
+        )
+        self.encoding_profile_var.trace_add(
+            "write", self._apply_encoding_profile
+        )
+        ttk.Label(options, text="Flip").grid(row=9, column=0, sticky="w", pady=3)
         ttk.Combobox(
             options,
             textvariable=self.flip_var,
             values=("none", "horizontal", "vertical", "both"),
             state="readonly",
-        ).grid(row=8, column=1, sticky="ew", pady=3)
-        ttk.Label(options, text="Rotate").grid(row=9, column=0, sticky="w", pady=3)
+        ).grid(row=9, column=1, sticky="ew", pady=3)
+        ttk.Label(options, text="Rotate").grid(row=10, column=0, sticky="w", pady=3)
         ttk.Combobox(
             options,
             textvariable=self.rotate_var,
             values=("0", "90", "180", "270"),
             state="readonly",
-        ).grid(row=9, column=1, sticky="ew", pady=3)
+        ).grid(row=10, column=1, sticky="ew", pady=3)
 
         self.crop_button = ttk.Button(
             settings, text="Crop region(s)", command=self._start_crop
@@ -330,6 +352,11 @@ class CropTester:
         ttk.Entry(parent, textvariable=variable).grid(
             row=row, column=1, sticky="ew", pady=3
         )
+
+    def _apply_encoding_profile(self, *_args: object) -> None:
+        crf, preset = encoding_profile_settings(self.encoding_profile_var.get())
+        self.crf_var.set(str(crf))
+        self.preset_var.set(preset)
 
     def _update_mode(self, _event: object | None = None) -> None:
         if self.mode_var.get() == "aspect":
@@ -761,6 +788,7 @@ class CropTester:
             audio_codec=self.audio_codec_var.get(),
             crf=int(self.crf_var.get()),
             preset=self.preset_var.get(),
+            encoding_profile=self.encoding_profile_var.get(),
             start_time=float(start_text) if start_text else None,
             end_time=float(end_text) if end_text else None,
             flip=flip,
@@ -802,8 +830,14 @@ class CropTester:
         self.duration_var.set("")
         self.codec_var.set(request.video_codec)
         self.audio_codec_var.set(request.audio_codec)
-        self.crf_var.set(str(request.crf))
-        self.preset_var.set(request.preset)
+        self.encoding_profile_var.set(request.encoding_profile)
+        profile_crf, profile_preset = encoding_profile_settings(
+            request.encoding_profile
+        )
+        self.crf_var.set(str(request.crf if request.crf is not None else profile_crf))
+        self.preset_var.set(
+            request.preset if request.preset is not None else profile_preset
+        )
         if len(request.flip) == 2:
             self.flip_var.set("both")
         else:
@@ -828,10 +862,13 @@ class CropTester:
         if request.rotate:
             transforms.append(f"rotate {request.rotate}")
         transform_label = f", {', '.join(transforms)}" if transforms else ""
+        profile_crf, _ = encoding_profile_settings(request.encoding_profile)
+        crf = request.crf if request.crf is not None else profile_crf
         return (
             f"{index:02d}: x={region.x}, y={region.y}, "
             f"{region.width}x{region.height}{resize}{interval}, "
-            f"{request.video_codec} CRF {request.crf}{transform_label}"
+            f"{request.encoding_profile}, {request.video_codec} CRF {crf}"
+            f"{transform_label}"
         )
 
     def _refresh_crop_overlay(self, *_args: object) -> None:
@@ -1207,6 +1244,7 @@ class CropTester:
                         audio_codec=request.audio_codec,
                         crf=request.crf,
                         preset=request.preset,
+                        encoding_profile=request.encoding_profile,
                         flip=request.flip,
                         rotate=request.rotate,
                         overwrite=True,

@@ -7,12 +7,15 @@ from video_crop.exceptions import (
     VideoCropError,
 )
 from video_crop.models import CropPlan, CropProgress, CropRegion, CropRequest, VideoInfo
+from video_crop.profiles import ENCODING_PROFILES, encoding_profile_settings
 from video_crop.validators import calculate_center_crop, region_from_percentages
 
 __all__ = [
     "CropRegion",
     "CropRequest",
     "CropPlan",
+    "ENCODING_PROFILES",
+    "encoding_profile_settings",
     "CropProgress",
     "CropValidationError",
     "FFmpegNotFoundError",

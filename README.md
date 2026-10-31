@@ -54,13 +54,13 @@ For independent settings on each output, use repeatable `--job` JSON objects
 or the reusable `VideoCropper.crop_many(...)` API with `CropRequest` objects.
 
 Each job can specify its own crop, time interval, resize, codecs, CRF, preset,
-flip, and rotation. For example, crop one region from 1–4 seconds and another
-from 6–9:
+encoding profile, flip, and rotation. For example, crop one region from 1–4
+seconds and another from 6–9:
 
 ```powershell
 python -m video_crop.cli.main input.mp4 `
     --job '{"region":[0,0,800,800],"start_time":1,"end_time":4,"resize":"720x720","crf":20}' `
-    --job '{"region_percent":[25,10,50,80],"duration":"6:9","video_codec":"libx264","preset":"fast"}' `
+    --job '{"region_percent":[25,10,50,80],"duration":"6:9","encoding_profile":"fast"}' `
     --output-dir crops
 ```
 
@@ -69,9 +69,9 @@ Each job must define exactly one of `region` (pixel `[x,y,width,height]`),
 `"9:16"`). Optional per-job settings are `position`, `start_time`, `end_time`,
 `duration` (`"start:end"`), `resize` (`"WIDTHxHEIGHT"` or a two-number array),
 `video_codec`, `audio_codec`, `crf`, `preset`, `flip` (a direction or an array
-of directions), and `rotate` (`90`, `180`, or `270`). If omitted, the normal
-CLI options/defaults are used. A job's `duration` overrides that job's
-individual time bounds.
+of directions), `encoding_profile` (`fast`, `balanced`, or `small`), and
+`rotate` (`90`, `180`, or `270`). If omitted, the normal CLI options/defaults
+are used. A job's `duration` overrides that job's individual time bounds.
 
 Or specify the crop rectangle as percentages of the source frame width and
 height:
@@ -144,6 +144,24 @@ after cropping and before `--resize`. Without resizing, quarter-turn rotation
 swaps output width and height. Both options also work with repeated regions
 and can be set independently in each `--job` JSON object.
 
+## Encoding profiles
+
+Choose a named profile for common speed/size tradeoffs:
+
+```powershell
+video-crop input.mp4 --region 400 100 800 800 --encoding-profile fast --output fast.mp4
+video-crop input.mp4 --region 400 100 800 800 --encoding-profile balanced --output balanced.mp4
+video-crop input.mp4 --region 400 100 800 800 --encoding-profile small --output small.mp4
+```
+
+`fast` uses CRF 23 with FFmpeg's `ultrafast` preset, `balanced` uses the
+existing CRF 18 and `medium` defaults, and `small` uses CRF 24 with the `slow`
+preset to favor a smaller file at the cost of processing time and some quality.
+These profiles target CRF-based encoders such as the default `libx264`.
+Specify `--crf` or `--preset` to override either profile setting; the
+`--encoding-profile` and those individual settings are also available per job.
+Audio remains stream-copied by default.
+
 ## Desktop test application
 
 Launch the Tkinter-based tester with:
@@ -159,7 +177,9 @@ progress. Each queued crop job keeps its own settings. Select a job and choose
 **Edit selected** to load its settings, then choose **Update selected** to save
 changes. Add jobs to create multiple outputs from the same source; outputs are
 numbered beside the selected output path. Tkinter is included with many Python
-installations; FFmpeg and FFprobe must be available on `PATH`.
+installations; FFmpeg and FFprobe must be available on `PATH`. Select the
+encoding profile for a job; the CRF and FFmpeg preset fields update to its
+defaults and can then be adjusted independently.
 
 Use **Preview transformed crop** to inspect the current crop, flip, rotation,
 and resize at the playhead before exporting. This decodes and displays one
@@ -185,10 +205,12 @@ Inspect metadata without cropping:
 video-crop input.mp4 --info
 ```
 
-Encoding defaults to H.264 (`libx264`), CRF 18, and the `medium` preset. Audio
-streams are copied without re-encoding. Use `--video-codec`, `--audio-codec`,
-`--crf`, and `--preset` to change those settings. Existing outputs are not
-replaced unless `--overwrite` is supplied.
+Encoding defaults to H.264 (`libx264`) with the `balanced` profile (CRF 18,
+`medium` preset). Audio streams are copied without re-encoding. Use
+`--encoding-profile` to select `fast`, `balanced`, or `small`, or use
+`--video-codec`, `--audio-codec`, `--crf`, and `--preset` to adjust the
+individual settings. Existing outputs are not replaced unless `--overwrite`
+is supplied.
 
 Crop coordinates refer to the displayed frame after right-angle rotation is
 applied. Aspect-ratio crops account for sample aspect ratio and are centered
@@ -226,6 +248,7 @@ cropper.crop(
     region=CropRegion(x=100, y=100, width=800, height=800),
     start_time=12.5,
     end_time=30,
+    encoding_profile="small",
 )
 
 cropper.crop_many(
@@ -242,19 +265,21 @@ cropper.crop_many(
             region=CropRegion(x=400, y=100, width=800, height=800),
             start_time=6,
             end_time=9,
-            preset="fast",
+            encoding_profile="fast",
         ),
     ],
 )
 ```
 
 Each `CropRequest` can independently set a pixel region or aspect ratio,
-position, time bounds, resize, video/audio codecs, CRF, preset, flips, and
-rotation. Pass `flip=("horizontal",)` or `flip=("vertical", "horizontal")`;
-`rotate` is clockwise degrees (`90`, `180`, or `270`). The `VideoCropper.crop`
-and `crop_many` methods accept a flip direction string or a sequence. The
-public API is independent of the CLI, so another application can reuse the
-same probe, crop calculations, validation, and FFmpeg execution.
+position, time bounds, resize, video/audio codecs, encoding profile, CRF,
+preset, flips, and rotation. An explicit CRF or preset overrides that setting
+from the profile. Pass `flip=("horizontal",)` or
+`flip=("vertical", "horizontal")`; `rotate` is clockwise degrees (`90`, `180`,
+or `270`). The `VideoCropper.crop` and `crop_many` methods accept a flip
+direction string or a sequence. The public API is independent of the CLI, so
+another application can reuse the same probe, crop calculations, validation,
+and FFmpeg execution.
 
 ## Tests
 
