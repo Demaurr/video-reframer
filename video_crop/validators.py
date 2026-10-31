@@ -68,6 +68,44 @@ def calculate_center_crop(
     return CropRegion(x=x, y=y, width=crop_width, height=crop_height)
 
 
+def region_from_percentages(
+    frame_width: int,
+    frame_height: int,
+    x_percent: float,
+    y_percent: float,
+    width_percent: float,
+    height_percent: float,
+) -> CropRegion:
+    percentages = (x_percent, y_percent, width_percent, height_percent)
+    if any(
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value < 0
+        or value > 100
+        for value in percentages
+    ):
+        raise CropValidationError(
+            "Crop percentages must be finite numbers between 0 and 100."
+        )
+    if width_percent == 0 or height_percent == 0:
+        raise CropValidationError(
+            "Crop width and height percentages must be greater than zero."
+        )
+    if frame_width <= 0 or frame_height <= 0:
+        raise CropValidationError("Frame dimensions must be greater than zero.")
+
+    def to_pixels(percent: float, dimension: int) -> int:
+        return math.floor(dimension * percent / 100 + 0.5)
+
+    return CropRegion(
+        x=to_pixels(x_percent, frame_width),
+        y=to_pixels(y_percent, frame_height),
+        width=to_pixels(width_percent, frame_width),
+        height=to_pixels(height_percent, frame_height),
+    )
+
+
 def validate_region(region: CropRegion, frame_width: int, frame_height: int) -> None:
     if region.x + region.width > frame_width:
         raise CropValidationError(

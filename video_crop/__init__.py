@@ -7,7 +7,7 @@ from video_crop.exceptions import (
     VideoCropError,
 )
 from video_crop.models import CropProgress, CropRegion, VideoInfo
-from video_crop.validators import calculate_center_crop
+from video_crop.validators import calculate_center_crop, region_from_percentages
 
 __all__ = [
     "CropRegion",
@@ -20,4 +20,5 @@ __all__ = [
     "VideoCropper",
     "VideoInfo",
     "calculate_center_crop",
+    "region_from_percentages",
 ]

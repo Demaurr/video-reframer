@@ -131,6 +131,150 @@ def test_cli_reports_crop_result_and_retained_percentage(
     assert output.exists()
 
 
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="FFmpeg and FFprobe are required for integration tests",
+)
+def test_cli_crops_using_relative_percentages(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from video_crop.cli.main import main
+
+    output = tmp_path / "percent-crop.mp4"
+    result = main(
+        [
+            str(SAMPLE_VIDEO),
+            "--region-percent",
+            "25",
+            "10",
+            "50",
+            "80",
+            "--output",
+            str(output),
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert result == 0
+    assert "x=180, y=128, width=360, height=1024" in captured.out
+    assert (360 * 1024) / (720 * 1280) * 100 == 40
+    assert "40.0% of the original frame" in captured.out
+    assert output.exists()
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="FFmpeg and FFprobe are required for integration tests",
+)
+def test_crop_trims_requested_time_interval_and_preserves_audio(
+    tmp_path: Path,
+) -> None:
+    cropper = VideoCropper()
+    output = tmp_path / "trimmed.mp4"
+
+    cropper.crop(
+        SAMPLE_VIDEO,
+        output,
+        CropRegion(0, 0, 720, 800),
+        start_time=2,
+        end_time=4,
+    )
+
+    info = cropper.probe(output)
+    assert info.duration == pytest.approx(2, abs=0.15)
+    assert info.has_audio
+
+
+@pytest.mark.parametrize(
+    ("start_time", "end_time", "expected_duration"),
+    [
+        (2, None, pytest.approx(7.96, abs=0.15)),
+        (None, 4, pytest.approx(4, abs=0.15)),
+    ],
+)
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="FFmpeg and FFprobe are required for integration tests",
+)
+def test_crop_accepts_either_time_bound_independently(
+    tmp_path: Path,
+    start_time: float | None,
+    end_time: float | None,
+    expected_duration: float,
+) -> None:
+    output = tmp_path / "single-bound.mp4"
+
+    VideoCropper().crop(
+        SAMPLE_VIDEO,
+        output,
+        CropRegion(0, 0, 720, 800),
+        start_time=start_time,
+        end_time=end_time,
+    )
+
+    assert VideoCropper().probe(output).duration == expected_duration
+
+
+@pytest.mark.parametrize(
+    ("start_time", "end_time", "message"),
+    [
+        (-1, 2, "Start time"),
+        (4, 3, "greater than start time"),
+        (0, 20, "exceeds the video duration"),
+    ],
+)
+def test_crop_rejects_invalid_time_intervals(
+    tmp_path: Path,
+    start_time: float,
+    end_time: float,
+    message: str,
+) -> None:
+    with pytest.raises(CropValidationError, match=message):
+        VideoCropper().crop(
+            SAMPLE_VIDEO,
+            tmp_path / "invalid-time.mp4",
+            CropRegion(0, 0, 720, 800),
+            start_time=start_time,
+            end_time=end_time,
+        )
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="FFmpeg and FFprobe are required for integration tests",
+)
+def test_cli_accepts_time_interval_with_percentage_region(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from video_crop.cli.main import main
+
+    output = tmp_path / "percent-trim.mp4"
+    result = main(
+        [
+            str(SAMPLE_VIDEO),
+            "--region-percent",
+            "0",
+            "0",
+            "100",
+            "50",
+            "--start-time",
+            "0",
+            "--end-time",
+            "1",
+            "--duration",
+            "2:4",
+            "--output",
+            str(output),
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert result == 0
+    assert "Interval: 00:02.0 to 00:04.0" in captured.out
+    assert "100.0%" in captured.err
+    assert VideoCropper().probe(output).duration == pytest.approx(2, abs=0.15)
+
+
 def test_crop_rejects_odd_h264_output_dimensions(tmp_path: Path) -> None:
     cropper = VideoCropper()
 

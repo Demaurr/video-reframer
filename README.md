@@ -27,6 +27,38 @@ Choose a display-oriented pixel rectangle:
 video-crop input.mp4 --region 400 100 800 800 --output cropped.mp4
 ```
 
+Or specify the crop rectangle as percentages of the source frame width and
+height:
+
+```powershell
+video-crop input.mp4 --region-percent 25 10 50 80 --output cropped.mp4
+```
+
+Percentage values are `X`, `Y`, `WIDTH`, and `HEIGHT`, each from 0 to 100.
+Coordinates are relative to the frame's top-left corner; width and height
+percentages are relative to the full frame dimensions. Values are converted
+to the nearest pixel, then checked against the frame boundaries like pixel
+coordinates.
+
+Use `--start-time` and `--end-time` to crop only part of the video's timeline.
+Times are measured in seconds from the beginning of the input. Omit either
+bound to use the start or end of the video:
+
+```powershell
+video-crop input.mp4 --region-percent 25 10 50 80 --start-time 12.5 --end-time 30 --output clip.mp4
+```
+
+The selected interval is applied to both video and audio. Progress reflects
+the selected interval's duration, and the final summary displays the interval.
+The bounds work independently: `--start-time 12.5` keeps everything from
+12.5 seconds to the end, while `--end-time 30` keeps the video from the
+beginning through 30 seconds.
+
+Alternatively, `--duration START_SECONDS:END_SECONDS` sets both interval
+bounds at once. For example, `--duration 12.5:30` selects the same interval as
+`--start-time 12.5 --end-time 30`. When `--duration` is present, it takes
+precedence over either individual time option.
+
 After a successful crop, the CLI reports the input and output dimensions,
 selected crop, percentage of the original frame retained, duration, codecs,
 and output file size. Crop regions must fit entirely inside the source video;
@@ -83,6 +115,14 @@ cropper.crop(
     "input.mp4",
     "vertical.mp4",
     aspect_ratio="9:16",
+)
+
+video_crop.crop(
+    "input.mp4",
+    "short-clip.mp4",
+    region=CropRegion(x=100, y=100, width=800, height=800),
+    start_time=12.5,
+    end_time=30,
 )
 ```
 

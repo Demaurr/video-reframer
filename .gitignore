@@ -4,3 +4,4 @@ __pycache__/
 build/
 dist/
 tests/videos/cropped.mp4
+tests/videos/generated/**/*.mp4

@@ -1,3 +1,4 @@
+import math
 import shutil
 import subprocess
 import tempfile
@@ -46,6 +47,8 @@ class VideoCropper:
         audio_codec: str = "copy",
         overwrite: bool = False,
         progress_callback: Callable[[CropProgress], None] | None = None,
+        start_time: float | None = None,
+        end_time: float | None = None,
     ) -> Path:
         if (region is None) == (aspect_ratio is None):
             raise CropValidationError(
@@ -72,6 +75,22 @@ class VideoCropper:
                 raise CropValidationError(
                     "Resize dimensions must be positive integers (width, height)."
                 )
+        for label, value in (("Start time", start_time), ("End time", end_time)):
+            if value is not None and (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or value < 0
+            ):
+                raise CropValidationError(
+                    f"{label} must be a finite, non-negative number of seconds."
+                )
+        if (
+            start_time is not None
+            and end_time is not None
+            and start_time >= end_time
+        ):
+            raise CropValidationError("End time must be greater than start time.")
 
         source, destination = validate_paths(input_path, output_path)
         if destination.exists() and not overwrite:
@@ -86,6 +105,29 @@ class VideoCropper:
             )
 
         info = self.probe(source)
+        trim_requested = start_time is not None or end_time is not None
+        effective_start = float(start_time or 0)
+        effective_end = float(end_time) if end_time is not None else info.duration
+        if trim_requested:
+            if info.duration <= 0:
+                raise CropValidationError(
+                    "Cannot trim the video because its duration could not be determined."
+                )
+            if effective_start >= info.duration:
+                raise CropValidationError(
+                    f"Start time {effective_start:g}s must be before the video "
+                    f"duration ({info.duration:.3f}s)."
+                )
+            if end_time is not None and effective_end > info.duration:
+                raise CropValidationError(
+                    f"End time {effective_end:g}s exceeds the video duration "
+                    f"({info.duration:.3f}s)."
+                )
+            if effective_end <= effective_start:
+                raise CropValidationError("End time must be greater than start time.")
+        progress_duration = (
+            effective_end - effective_start if trim_requested else info.duration
+        )
         if region is None:
             if aspect_ratio is None:
                 raise CropValidationError(
@@ -126,28 +168,35 @@ class VideoCropper:
             "pipe:1",
             "-nostats",
             "-y" if overwrite else "-n",
-            "-i",
-            str(source),
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a?",
-            "-vf",
-            ",".join(filters),
-            "-c:v",
-            video_codec,
-            "-crf",
-            str(crf),
-            "-preset",
-            preset,
-            "-c:a",
-            audio_codec,
-            "-map_metadata",
-            "0",
-            "-map_chapters",
-            "0",
-            str(destination),
         ]
+        if effective_start > 0:
+            command.extend(["-ss", f"{effective_start:.9f}"])
+        command.extend(["-i", str(source)])
+        if trim_requested:
+            command.extend(["-t", f"{progress_duration:.9f}"])
+        command.extend(
+            [
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a?",
+                "-vf",
+                ",".join(filters),
+                "-c:v",
+                video_codec,
+                "-crf",
+                str(crf),
+                "-preset",
+                preset,
+                "-c:a",
+                audio_codec,
+                "-map_metadata",
+                "0",
+                "-map_chapters",
+                "0",
+                str(destination),
+            ]
+        )
         if progress_callback is None:
             try:
                 result = subprocess.run(
@@ -183,7 +232,7 @@ class VideoCropper:
                 progress_callback(
                     CropProgress(
                         elapsed_seconds=0.0,
-                        duration_seconds=info.duration,
+                        duration_seconds=progress_duration,
                         percentage=0.0,
                     )
                 )
@@ -207,16 +256,16 @@ class VideoCropper:
                             elapsed_seconds = max(0.0, int(timestamp) / 1_000_000)
                         except ValueError:
                             pass
-                    if info.duration > 0:
+                    if progress_duration > 0:
                         percentage = min(
-                            99.9, elapsed_seconds / info.duration * 100
+                            99.9, elapsed_seconds / progress_duration * 100
                         )
                     else:
                         percentage = 0.0
                     progress_callback(
                         CropProgress(
                             elapsed_seconds=elapsed_seconds,
-                            duration_seconds=info.duration,
+                            duration_seconds=progress_duration,
                             percentage=percentage,
                             speed=speed,
                         )
@@ -238,8 +287,8 @@ class VideoCropper:
                 )
             progress_callback(
                 CropProgress(
-                    elapsed_seconds=info.duration,
-                    duration_seconds=info.duration,
+                    elapsed_seconds=progress_duration,
+                    duration_seconds=progress_duration,
                     percentage=100.0,
                     speed=speed,
                 )

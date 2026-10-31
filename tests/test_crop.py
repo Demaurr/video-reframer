@@ -3,7 +3,12 @@ from fractions import Fraction
 import pytest
 
 from video_crop import CropRegion, CropValidationError
-from video_crop.validators import calculate_center_crop, parse_aspect_ratio, validate_region
+from video_crop.validators import (
+    calculate_center_crop,
+    parse_aspect_ratio,
+    region_from_percentages,
+    validate_region,
+)
 
 
 def test_crop_region_rejects_invalid_values() -> None:
@@ -38,6 +43,28 @@ def test_center_crop_accounts_for_sample_aspect_ratio() -> None:
 
     assert region.width == 720
     assert region.height == 432
+
+
+def test_region_from_percentages_uses_frame_dimensions() -> None:
+    region = region_from_percentages(720, 1280, 25, 10, 50, 80)
+
+    assert region == CropRegion(180, 128, 360, 1024)
+
+
+@pytest.mark.parametrize(
+    "percentages",
+    [
+        (-1, 0, 50, 50),
+        (0, 0, 101, 50),
+        (0, 0, 0, 50),
+        (0, 0, 50, float("inf")),
+    ],
+)
+def test_region_from_percentages_rejects_invalid_values(
+    percentages: tuple[float, float, float, float],
+) -> None:
+    with pytest.raises(CropValidationError, match="percentages"):
+        region_from_percentages(720, 1280, *percentages)
 
 
 def test_region_must_fit_the_display_frame() -> None:

@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import sys
 from dataclasses import asdict
 from fractions import Fraction
@@ -9,7 +10,11 @@ from typing import Sequence
 from video_crop.engine import VideoCropper
 from video_crop.exceptions import CropValidationError, VideoCropError
 from video_crop.models import CropProgress, CropRegion, VideoInfo
-from video_crop.validators import calculate_center_crop, parse_aspect_ratio
+from video_crop.validators import (
+    calculate_center_crop,
+    parse_aspect_ratio,
+    region_from_percentages,
+)
 
 
 def _resize_value(value: str) -> tuple[int, int]:
@@ -30,6 +35,35 @@ def _aspect_value(value: str) -> Fraction:
         return parse_aspect_ratio(value)
     except CropValidationError as error:
         raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def _time_value(value: str) -> float:
+    try:
+        seconds = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "time must be a number of seconds."
+        ) from error
+    if not math.isfinite(seconds) or seconds < 0:
+        raise argparse.ArgumentTypeError(
+            "time must be a finite, non-negative number of seconds."
+        )
+    return seconds
+
+
+def _duration_value(value: str) -> tuple[float, float]:
+    parts = value.split(":")
+    if len(parts) != 2:
+        raise argparse.ArgumentTypeError(
+            "duration must be START_SECONDS:END_SECONDS, for example 2:4."
+        )
+    start_time = _time_value(parts[0])
+    end_time = _time_value(parts[1])
+    if end_time <= start_time:
+        raise argparse.ArgumentTypeError(
+            "duration end time must be greater than its start time."
+        )
+    return start_time, end_time
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -57,7 +91,35 @@ def _parser() -> argparse.ArgumentParser:
         metavar=("X", "Y", "WIDTH", "HEIGHT"),
         help="crop rectangle in display-oriented frame pixels",
     )
+    crop.add_argument(
+        "--region-percent",
+        nargs=4,
+        type=float,
+        metavar=("X", "Y", "WIDTH", "HEIGHT"),
+        help="crop rectangle as percentages of frame width/height (0-100)",
+    )
     parser.add_argument("--resize", type=_resize_value, metavar="WIDTHxHEIGHT")
+    parser.add_argument(
+        "--start-time",
+        type=_time_value,
+        metavar="SECONDS",
+        help="start time for the output interval (default: start of video)",
+    )
+    parser.add_argument(
+        "--end-time",
+        type=_time_value,
+        metavar="SECONDS",
+        help="end time for the output interval (default: end of video)",
+    )
+    parser.add_argument(
+        "--duration",
+        type=_duration_value,
+        metavar="START_SECONDS:END_SECONDS",
+        help=(
+            "set both interval bounds, for example 2:4; overrides "
+            "--start-time and --end-time"
+        ),
+    )
     parser.add_argument("--video-codec", default="libx264")
     parser.add_argument("--audio-codec", default="copy")
     parser.add_argument("--crf", type=int, default=18)
@@ -116,6 +178,8 @@ def _print_result(
     source_info: VideoInfo,
     output_info: VideoInfo,
     region: CropRegion,
+    start_time: float | None = None,
+    end_time: float | None = None,
 ) -> None:
     retained_area = (
         region.width * region.height / (source_info.width * source_info.height) * 100
@@ -130,6 +194,14 @@ def _print_result(
         f"Crop: x={region.x}, y={region.y}, width={region.width}, "
         f"height={region.height} ({retained_area:.1f}% of the original frame)"
     )
+    if start_time is not None or end_time is not None:
+        start_label = _format_timestamp(start_time or 0)
+        end_label = (
+            _format_timestamp(end_time)
+            if end_time is not None
+            else _format_timestamp(source_info.duration)
+        )
+        print(f"Interval: {start_label} to {end_label}")
     print(
         f"Output: {output} ({output_info.width}x{output_info.height}, "
         f"video: {output_info.video_codec}, audio: {audio}, "
@@ -148,11 +220,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.output is None:
             parser.error("--output is required unless --info is used.")
-        if args.region is None and args.aspect_ratio is None:
-            parser.error("provide either --region X Y WIDTH HEIGHT or --aspect-ratio.")
+        if (
+            args.region is None
+            and args.region_percent is None
+            and args.aspect_ratio is None
+        ):
+            parser.error(
+                "provide --region, --region-percent, or --aspect-ratio."
+            )
 
         source_info = cropper.probe(args.input)
         region = CropRegion(*args.region) if args.region is not None else None
+        if args.region_percent is not None:
+            region = region_from_percentages(
+                source_info.width,
+                source_info.height,
+                *args.region_percent,
+            )
         if region is None:
             region = calculate_center_crop(
                 source_info.width,
@@ -160,6 +244,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.aspect_ratio,
                 source_info.sample_aspect_ratio,
             )
+        start_time = args.start_time
+        end_time = args.end_time
+        if args.duration is not None:
+            start_time, end_time = args.duration
         output = cropper.crop(
             args.input,
             args.output,
@@ -171,13 +259,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             audio_codec=args.audio_codec,
             overwrite=args.overwrite,
             progress_callback=_print_progress,
+            start_time=start_time,
+            end_time=end_time,
         )
         output_info = cropper.probe(output)
     except VideoCropError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
-    _print_result(args.input, output, source_info, output_info, region)
+    _print_result(
+        args.input,
+        output,
+        source_info,
+        output_info,
+        region,
+        start_time,
+        end_time,
+    )
     return 0
 
 
