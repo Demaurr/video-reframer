@@ -1,0 +1,101 @@
+import math
+import re
+from fractions import Fraction
+from pathlib import Path
+
+from video_crop.exceptions import CropValidationError
+from video_crop.models import CropRegion
+
+_ASPECT_RATIO_PATTERN = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$")
+
+
+def parse_aspect_ratio(value: str | Fraction) -> Fraction:
+    if isinstance(value, Fraction):
+        ratio = value
+    elif isinstance(value, str):
+        match = _ASPECT_RATIO_PATTERN.fullmatch(value)
+        try:
+            if match:
+                ratio = Fraction(match.group(1)) / Fraction(match.group(2))
+            else:
+                ratio = Fraction(value.strip())
+        except (ValueError, ZeroDivisionError) as error:
+            raise CropValidationError(
+                f"Invalid aspect ratio {value!r}; use a value such as 16:9."
+            ) from error
+    else:
+        raise CropValidationError("Aspect ratio must be a string or Fraction.")
+
+    if ratio <= 0:
+        raise CropValidationError("Aspect ratio must be greater than zero.")
+    return ratio
+
+
+def calculate_center_crop(
+    frame_width: int,
+    frame_height: int,
+    aspect_ratio: str | Fraction,
+    sample_aspect_ratio: Fraction = Fraction(1, 1),
+    alignment: int = 2,
+) -> CropRegion:
+    if frame_width <= 0 or frame_height <= 0:
+        raise CropValidationError("Frame dimensions must be greater than zero.")
+    if sample_aspect_ratio <= 0:
+        raise CropValidationError("Sample aspect ratio must be greater than zero.")
+    if alignment <= 0:
+        raise CropValidationError("Crop alignment must be greater than zero.")
+
+    target_ratio = parse_aspect_ratio(aspect_ratio)
+    target_pixel_ratio = target_ratio / sample_aspect_ratio
+    if Fraction(frame_width, frame_height) > target_pixel_ratio:
+        crop_width = math.floor(frame_height * target_pixel_ratio)
+        crop_height = frame_height
+    else:
+        crop_width = frame_width
+        crop_height = math.floor(frame_width / target_pixel_ratio)
+
+    crop_width -= crop_width % alignment
+    crop_height -= crop_height % alignment
+    if crop_width <= 0 or crop_height <= 0:
+        raise CropValidationError(
+            "The requested aspect ratio is too small for the source frame."
+        )
+
+    x = ((frame_width - crop_width) // 2)
+    y = ((frame_height - crop_height) // 2)
+    x -= x % alignment
+    y -= y % alignment
+    return CropRegion(x=x, y=y, width=crop_width, height=crop_height)
+
+
+def validate_region(region: CropRegion, frame_width: int, frame_height: int) -> None:
+    if region.x + region.width > frame_width:
+        raise CropValidationError(
+            f"Crop region x={region.x}, y={region.y}, width={region.width}, "
+            f"height={region.height} exceeds frame {frame_width}x{frame_height}: "
+            f"at x={region.x}, the maximum crop width is "
+            f"{max(0, frame_width - region.x)} pixels."
+        )
+    if region.y + region.height > frame_height:
+        raise CropValidationError(
+            f"Crop region x={region.x}, y={region.y}, width={region.width}, "
+            f"height={region.height} exceeds frame {frame_width}x{frame_height}: "
+            f"at y={region.y}, the maximum crop height is "
+            f"{max(0, frame_height - region.y)} pixels."
+        )
+
+
+def validate_paths(input_path: str | Path, output_path: str | Path) -> tuple[Path, Path]:
+    source = Path(input_path).expanduser().resolve()
+    destination = Path(output_path).expanduser().resolve()
+    if not source.exists():
+        raise CropValidationError(f"Input file does not exist: {source}")
+    if not source.is_file():
+        raise CropValidationError(f"Input path is not a file: {source}")
+    if source == destination:
+        raise CropValidationError("Input and output paths must be different.")
+    if not destination.parent.exists():
+        raise CropValidationError(
+            f"Output directory does not exist: {destination.parent}"
+        )
+    return source, destination
