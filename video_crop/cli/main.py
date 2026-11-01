@@ -17,7 +17,20 @@ from video_crop.config import (
 )
 from video_crop.engine import VideoCropper
 from video_crop.exceptions import CropValidationError, VideoCropError
-from video_crop.models import CropPlan, CropProgress, CropRegion, CropRequest, VideoInfo
+from video_crop.keyframes import (
+    keyframe_position,
+    keyframes_from_mappings,
+    validate_keyframe_mappings,
+)
+from video_crop.models import (
+    KEYFRAME_INTERPOLATIONS,
+    CropKeyframe,
+    CropPlan,
+    CropProgress,
+    CropRegion,
+    CropRequest,
+    VideoInfo,
+)
 from video_crop.profiles import ENCODING_PROFILES, encoding_profile_settings
 from video_crop.validators import (
     calculate_center_crop,
@@ -87,6 +100,86 @@ def _duration_value(value: str) -> tuple[float, float]:
     return start_time, end_time
 
 
+_KEYFRAME_USAGE = (
+    "keyframe must use TIME:X:Y or TIME:ANCHOR, optionally followed by a zoom "
+    "factor and an interpolation, for example 5:300:100, 5:top-left, "
+    "5:300:100:2, or 5:top:1.5:hold."
+)
+
+
+def _zoom_value(text: str) -> float:
+    try:
+        zoom = float(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            f"keyframe zoom {text!r} must be a number, such as 1 or 2.5."
+        ) from error
+    if not math.isfinite(zoom) or zoom <= 0:
+        raise argparse.ArgumentTypeError("keyframe zoom must be greater than zero.")
+    return zoom
+
+
+def _keyframe_value(value: str) -> dict[str, object]:
+    parts = [part.strip() for part in value.split(":")]
+    if not 2 <= len(parts) <= 5:
+        raise argparse.ArgumentTypeError(_KEYFRAME_USAGE)
+    keyframe: dict[str, object] = {"time": _time_value(parts[0])}
+    rest = parts[1:]
+    if len(rest) > 1 and rest[-1] in KEYFRAME_INTERPOLATIONS:
+        keyframe["interpolation"] = rest[-1]
+        rest = rest[:-1]
+
+    if rest and rest[0] in _POSITIONS:
+        keyframe["position"] = rest[0]
+        if len(rest) == 2:
+            keyframe["zoom"] = _zoom_value(rest[1])
+        elif len(rest) != 1:
+            raise argparse.ArgumentTypeError(_KEYFRAME_USAGE)
+        return keyframe
+
+    if len(rest) == 1:
+        if rest[0] in KEYFRAME_INTERPOLATIONS:
+            raise argparse.ArgumentTypeError(
+                f"keyframe {value!r} sets an interpolation but no position."
+            )
+        raise argparse.ArgumentTypeError(
+            f"keyframe anchor {rest[0]!r} must be one of: {', '.join(_POSITIONS)}."
+        )
+    if len(rest) == 3:
+        keyframe["zoom"] = _zoom_value(rest[2])
+        rest = rest[:2]
+    if len(rest) != 2:
+        raise argparse.ArgumentTypeError(_KEYFRAME_USAGE)
+    try:
+        x, y = int(rest[0]), int(rest[1])
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "keyframe x and y must be whole pixels."
+        ) from error
+    if x < 0 or y < 0:
+        raise argparse.ArgumentTypeError("keyframe x and y cannot be negative.")
+    keyframe["x"] = x
+    keyframe["y"] = y
+    return keyframe
+
+
+def _resolve_keyframes(
+    raw_keyframes: Sequence[dict[str, object]],
+    source_info: VideoInfo,
+    crop_width: int,
+    crop_height: int,
+    default_interpolation: str,
+) -> tuple[CropKeyframe, ...]:
+    return keyframes_from_mappings(
+        raw_keyframes,
+        source_info.width,
+        source_info.height,
+        crop_width,
+        crop_height,
+        default_interpolation,
+    )
+
+
 def _job_value(value: str) -> dict[str, object]:
     try:
         job = json.loads(value)
@@ -120,6 +213,8 @@ def _job_request(
         "duration",
         "flip",
         "rotate",
+        "keyframes",
+        "keyframe_interpolation",
     }
     unknown = set(job) - allowed
     if unknown:
@@ -252,6 +347,35 @@ def _job_request(
     rotate = job.get("rotate", args.rotate or 0)
     if isinstance(rotate, bool) or not isinstance(rotate, int):
         raise CropValidationError("Job rotate must be an integer.")
+    keyframes: tuple[CropKeyframe, ...] = ()
+    if "keyframes" in job:
+        default_interpolation = job.get(
+            "keyframe_interpolation", args.keyframe_interpolation or "linear"
+        )
+        if default_interpolation not in KEYFRAME_INTERPOLATIONS:
+            raise CropValidationError(
+                f"Job keyframe_interpolation must be one of: "
+                f"{', '.join(KEYFRAME_INTERPOLATIONS)}."
+            )
+        window = region or calculate_center_crop(
+            source_info.width,
+            source_info.height,
+            aspect_ratio,
+            source_info.sample_aspect_ratio,
+            position=position,
+        )
+        keyframes = keyframes_from_mappings(
+            validate_keyframe_mappings(job["keyframes"]),
+            source_info.width,
+            source_info.height,
+            window.width,
+            window.height,
+            str(default_interpolation),
+        )
+    elif "keyframe_interpolation" in job:
+        raise CropValidationError(
+            "Job keyframe_interpolation requires keyframes."
+        )
     return CropRequest(
         region=region,
         aspect_ratio=aspect_ratio,
@@ -266,6 +390,7 @@ def _job_request(
         end_time=end_time,
         flip=flip,
         rotate=rotate,
+        keyframes=keyframes,
     )
 
 
@@ -326,6 +451,27 @@ def _parser() -> argparse.ArgumentParser:
         "--position",
         choices=_POSITIONS,
         help="anchor for an aspect-ratio crop (default: center)",
+    )
+    parser.add_argument(
+        "--keyframe",
+        dest="keyframes",
+        action="append",
+        type=_keyframe_value,
+        metavar="TIME:X:Y",
+        help=(
+            "move the crop window to this position at this source timestamp; "
+            "accepts TIME:X:Y or TIME:ANCHOR with an optional trailing "
+            "interpolation. Repeat for each position; --region or "
+            "--aspect-ratio then supplies only the window size"
+        ),
+    )
+    parser.add_argument(
+        "--keyframe-interpolation",
+        choices=KEYFRAME_INTERPOLATIONS,
+        help=(
+            "default motion between keyframes: linear, hold (jump cut), or "
+            "ease (default: linear)"
+        ),
     )
     parser.add_argument(
         "--start-time",
@@ -433,6 +579,16 @@ def _configuration_parser() -> argparse.ArgumentParser:
     )
     create.add_argument("--rotate", type=int, choices=(0, 90, 180, 270))
     create.add_argument("--log-file", type=Path)
+    create.add_argument(
+        "--keyframe",
+        dest="keyframes",
+        action="append",
+        type=_keyframe_value,
+        metavar="TIME:X:Y",
+    )
+    create.add_argument(
+        "--keyframe-interpolation", choices=KEYFRAME_INTERPOLATIONS
+    )
     for name in ("list", "show", "delete"):
         command = commands.add_parser(name, help=f"{name} saved configurations")
         if name != "list":
@@ -463,6 +619,8 @@ def _configuration_command(argv: Sequence[str]) -> int:
                 "preset",
                 "flip",
                 "rotate",
+                "keyframes",
+                "keyframe_interpolation",
             ):
                 value = getattr(args, key)
                 if value is not None:
@@ -608,6 +766,7 @@ def _print_result(
     end_time: float | None = None,
     flip: Sequence[str] = (),
     rotate: int = 0,
+    keyframes: Sequence[CropKeyframe] = (),
 ) -> None:
     retained_area = (
         region.width * region.height / (source_info.width * source_info.height) * 100
@@ -622,6 +781,15 @@ def _print_result(
         f"Crop: x={region.x}, y={region.y}, width={region.width}, "
         f"height={region.height} ({retained_area:.1f}% of the original frame)"
     )
+    if keyframes:
+        zooming = any(keyframe.zoom != 1.0 for keyframe in keyframes)
+        moves = ", ".join(
+            f"{_format_timestamp(keyframe.time)} x={keyframe.x}, y={keyframe.y}"
+            + (f" @{keyframe.zoom:g}x" if zooming else "")
+            for keyframe in keyframes
+        )
+        label = "windows" if zooming else "positions"
+        print(f"Keyframes: {len(keyframes)} {label} ({moves})")
     if start_time is not None or end_time is not None:
         start_label = _format_timestamp(start_time or 0)
         end_label = (
@@ -655,10 +823,28 @@ def _print_plan(plan: CropPlan, number: int | None = None) -> None:
     print(f"  Input: {plan.input_path}")
     print(f"  Source: {source_info.width}x{source_info.height}, {source_info.duration:.2f} s")
     print(
-        f"  Region: x={plan.region.x}, y={plan.region.y}, "
+        f"  {'Start region' if plan.keyframes else 'Region'}: "
+        f"x={plan.region.x}, y={plan.region.y}, "
         f"{plan.region.width}x{plan.region.height} "
         f"({retained_area:.1f}% of the original frame)"
     )
+    if plan.keyframes:
+        base = plan.base_region or plan.region
+        zooming = any(keyframe.zoom != 1.0 for keyframe in plan.keyframes)
+        heading = "windows" if zooming else "positions"
+        print(
+            f"  Keyframes: {len(plan.keyframes)} {heading} from a "
+            f"{base.width}x{base.height} base window"
+        )
+        for keyframe in plan.keyframes:
+            width = round(base.width / keyframe.zoom)
+            height = round(base.height / keyframe.zoom)
+            zoom = f", zoom {keyframe.zoom:g}x -> {width}x{height}" if zooming else ""
+            print(
+                f"    {_format_timestamp(keyframe.time)}  "
+                f"x={keyframe.x}, y={keyframe.y}{zoom}  "
+                f"({keyframe.interpolation})"
+            )
     print(f"  Interval: {_format_timestamp(plan.start_time)} to {_format_timestamp(plan.end_time)}")
     print(
         f"  Output: {plan.output_path} "
@@ -724,6 +910,8 @@ def _main(argv: Sequence[str] | None = None) -> int:
         if args.job is not None:
             if args.region or args.region_percent or args.aspect_ratio is not None:
                 parser.error("--job cannot be combined with other crop definitions.")
+            if args.keyframes:
+                parser.error("--keyframe cannot be combined with --job.")
             if args.output is not None:
                 parser.error("use --output-dir instead of --output with --job.")
             if args.output_dir is None:
@@ -765,6 +953,16 @@ def _main(argv: Sequence[str] | None = None) -> int:
                         source_info.sample_aspect_ratio,
                         position=request.position,
                     )
+                if request.keyframes:
+                    start_x, start_y = keyframe_position(
+                        request.keyframes, request.start_time or 0.0
+                    )
+                    region = CropRegion(
+                        x=start_x,
+                        y=start_y,
+                        width=region.width,
+                        height=region.height,
+                    )
                 _print_result(
                     args.input,
                     output,
@@ -775,6 +973,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
                     request.end_time,
                     request.flip,
                     request.rotate,
+                    request.keyframes,
                 )
                 logger.info("Created crop output: %s", output)
             return 0
@@ -826,6 +1025,21 @@ def _main(argv: Sequence[str] | None = None) -> int:
                 )
             ]
 
+        keyframes: tuple[CropKeyframe, ...] = ()
+        if args.keyframes:
+            if len(regions) > 1:
+                parser.error(
+                    "--keyframe produces a single moving crop; provide one "
+                    "--region or --aspect-ratio for its size."
+                )
+            keyframes = _resolve_keyframes(
+                args.keyframes,
+                source_info,
+                regions[0].width,
+                regions[0].height,
+                args.keyframe_interpolation or "linear",
+            )
+
         if args.dry_run:
             requests = [
                 CropRequest(
@@ -846,6 +1060,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
                     position=args.position or "center",
                     flip=tuple(args.flip or ()),
                     rotate=args.rotate or 0,
+                    keyframes=keyframes,
                 )
                 for region in regions
             ]
@@ -946,6 +1161,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
             position=args.position or "center",
             flip=args.flip or (),
             rotate=args.rotate or 0,
+            keyframes=keyframes,
         )
         output_info = cropper.probe(output)
     except VideoCropError as error:
@@ -954,6 +1170,11 @@ def _main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     logger.info("Created crop output: %s", output)
+    if keyframes:
+        start_x, start_y = keyframe_position(keyframes, start_time or 0.0)
+        region = CropRegion(
+            x=start_x, y=start_y, width=region.width, height=region.height
+        )
     _print_result(
         args.input,
         output,
@@ -964,6 +1185,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
         end_time,
         args.flip or (),
         args.rotate or 0,
+        keyframes,
     )
     return 0
 

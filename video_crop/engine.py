@@ -11,12 +11,26 @@ from video_crop.exceptions import (
     FFmpegNotFoundError,
     ProcessingError,
 )
-from video_crop.models import CropPlan, CropProgress, CropRegion, CropRequest, VideoInfo
+from video_crop.keyframes import (
+    has_zoom,
+    keyframe_expression,
+    keyframe_output_size,
+    keyframe_window,
+)
+from video_crop.models import (
+    CropKeyframe,
+    CropPlan,
+    CropProgress,
+    CropRegion,
+    CropRequest,
+    VideoInfo,
+)
 from video_crop.probe import probe_video
 from video_crop.profiles import encoding_profile_settings
 from video_crop.validators import (
     calculate_center_crop,
     parse_aspect_ratio,
+    validate_keyframes,
     validate_paths,
     validate_region,
 )
@@ -69,6 +83,38 @@ def _time_interval(
 
 def _flip_directions(flip: str | Sequence[str]) -> tuple[str, ...]:
     return (flip,) if isinstance(flip, str) else tuple(flip)
+
+
+def _zooming_filters(plan: CropPlan, time_offset: float) -> list[str]:
+    info = plan.source_info
+    base = plan.base_region
+    if base is None:
+        raise CropValidationError("Zooming keyframes need a base crop window.")
+    window_width, window_height = keyframe_output_size(
+        plan.keyframes, base.width, base.height, info.width, info.height
+    )
+
+    frame_x = keyframe_expression(plan.keyframes, "x", time_offset, "t")
+    frame_y = keyframe_expression(plan.keyframes, "y", time_offset, "t")
+    anchor_x = f"min({info.width - window_width},max(0,{frame_x}))"
+    anchor_y = f"min({info.height - window_height},max(0,{frame_y}))"
+
+    inner_x = keyframe_expression(plan.keyframes, "x", time_offset, "it")
+    inner_y = keyframe_expression(plan.keyframes, "y", time_offset, "it")
+    inner_zoom = keyframe_expression(plan.keyframes, "zoom", time_offset, "it")
+    inner_anchor_x = f"min({info.width - window_width},max(0,{inner_x}))"
+    inner_anchor_y = f"min({info.height - window_height},max(0,{inner_y}))"
+    zoom = f"max(1,({inner_zoom})*{window_width}/{base.width})"
+    rate = f"{info.frame_rate.numerator}/{info.frame_rate.denominator}"
+
+    return [
+        f"crop=w={window_width}:h={window_height}"
+        f":x='{anchor_x}':y='{anchor_y}':exact=1",
+        f"zoompan=z='{zoom}'"
+        f":x='({inner_x})-({inner_anchor_x})'"
+        f":y='({inner_y})-({inner_anchor_y})'"
+        f":d=1:s={window_width}x{window_height}:fps={rate}",
+    ]
 
 
 class VideoCropper:
@@ -173,12 +219,47 @@ class VideoCropper:
             )
         else:
             region = request.region
+        base_region = region
+        window_width, window_height = region.width, region.height
+        if request.keyframes:
+            validate_keyframes(
+                request.keyframes,
+                base_region.width,
+                base_region.height,
+                info.width,
+                info.height,
+                info.duration,
+            )
+            start_x, start_y, start_width, start_height = keyframe_window(
+                request.keyframes,
+                effective_start,
+                base_region.width,
+                base_region.height,
+            )
+            region = CropRegion(
+                x=start_x,
+                y=start_y,
+                width=start_width,
+                height=start_height,
+            )
+            window_width, window_height = keyframe_output_size(
+                request.keyframes,
+                base_region.width,
+                base_region.height,
+                info.width,
+                info.height,
+            )
+            if has_zoom(request.keyframes) and info.frame_rate <= 0:
+                raise CropValidationError(
+                    "Zooming keyframes need a known source frame rate, but it "
+                    f"could not be read from {source}."
+                )
         validate_region(region, info.width, info.height)
 
         if request.rotate in {90, 270}:
-            rotated_dimensions = (region.height, region.width)
+            rotated_dimensions = (window_height, window_width)
         else:
-            rotated_dimensions = (region.width, region.height)
+            rotated_dimensions = (window_width, window_height)
         output_width, output_height = request.resize or rotated_dimensions
         if request.video_codec in _SUBSAMPLED_CODECS and (
             output_width % 2 or output_height % 2
@@ -206,6 +287,8 @@ class VideoCropper:
             encoding_profile=request.encoding_profile,
             flip=request.flip,
             rotate=request.rotate,
+            keyframes=request.keyframes,
+            base_region=base_region,
         )
 
     def crop(
@@ -228,6 +311,7 @@ class VideoCropper:
         position: str = "center",
         flip: str | Sequence[str] = (),
         rotate: int = 0,
+        keyframes: Sequence[CropKeyframe] = (),
     ) -> Path:
         plan = self.plan(
             input_path,
@@ -246,6 +330,7 @@ class VideoCropper:
                 position=position,
                 flip=_flip_directions(flip),
                 rotate=rotate,
+                keyframes=tuple(keyframes),
             ),
             overwrite=overwrite,
         )
@@ -260,9 +345,19 @@ class VideoCropper:
         progress_duration = plan.duration_seconds
         trim_requested = start_time is not None or end_time is not None
 
-        filters = [
-            f"crop={region.width}:{region.height}:{region.x}:{region.y}:exact=1"
-        ]
+        if plan.keyframes and has_zoom(plan.keyframes):
+            filters = _zooming_filters(plan, effective_start)
+        elif plan.keyframes:
+            filters = [
+                f"crop=w={region.width}:h={region.height}"
+                f":x='{keyframe_expression(plan.keyframes, 'x', effective_start)}'"
+                f":y='{keyframe_expression(plan.keyframes, 'y', effective_start)}'"
+                ":exact=1"
+            ]
+        else:
+            filters = [
+                f"crop={region.width}:{region.height}:{region.x}:{region.y}:exact=1"
+            ]
         filters.extend(
             "hflip" if direction == "horizontal" else "vflip"
             for direction in plan.flip
@@ -549,6 +644,7 @@ class VideoCropper:
                 position=request.position,
                 flip=request.flip,
                 rotate=request.rotate,
+                keyframes=request.keyframes,
                 progress_callback=output_progress_callback,
             )
         return outputs

@@ -1,8 +1,11 @@
+import math
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
 from video_crop.exceptions import CropValidationError
+
+KEYFRAME_INTERPOLATIONS = ("linear", "hold", "ease")
 
 
 @dataclass(frozen=True)
@@ -23,6 +26,45 @@ class CropRegion:
 
 
 @dataclass(frozen=True)
+class CropKeyframe:
+    time: float
+    x: int
+    y: int
+    interpolation: str = "linear"
+    zoom: float = 1.0
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.time, bool)
+            or not isinstance(self.time, (int, float))
+            or not math.isfinite(self.time)
+            or self.time < 0
+        ):
+            raise CropValidationError(
+                "Keyframe time must be a finite, non-negative number of seconds."
+            )
+        if (
+            isinstance(self.zoom, bool)
+            or not isinstance(self.zoom, (int, float))
+            or not math.isfinite(self.zoom)
+            or self.zoom <= 0
+        ):
+            raise CropValidationError(
+                "Keyframe zoom must be a finite number greater than zero; "
+                "1 is the base window and 2 is twice as close."
+            )
+        if any(isinstance(value, bool) or not isinstance(value, int) for value in (self.x, self.y)):
+            raise CropValidationError("Keyframe coordinates must be integers.")
+        if self.x < 0 or self.y < 0:
+            raise CropValidationError("Keyframe coordinates cannot be negative.")
+        if self.interpolation not in KEYFRAME_INTERPOLATIONS:
+            raise CropValidationError(
+                f"Invalid keyframe interpolation {self.interpolation!r}; choose from "
+                f"{', '.join(KEYFRAME_INTERPOLATIONS)}."
+            )
+
+
+@dataclass(frozen=True)
 class CropRequest:
     region: CropRegion | None = None
     aspect_ratio: str | Fraction | None = None
@@ -37,12 +79,17 @@ class CropRequest:
     position: str = "center"
     flip: tuple[str, ...] = ()
     rotate: int = 0
+    keyframes: tuple[CropKeyframe, ...] = ()
 
     def __post_init__(self) -> None:
         if (self.region is None) == (self.aspect_ratio is None):
             raise CropValidationError(
                 "Provide exactly one of a crop region or an aspect ratio."
             )
+        if not isinstance(self.keyframes, tuple) or any(
+            not isinstance(keyframe, CropKeyframe) for keyframe in self.keyframes
+        ):
+            raise CropValidationError("Keyframes must be a tuple of CropKeyframe values.")
 
 
 @dataclass(frozen=True)
@@ -86,6 +133,8 @@ class CropPlan:
     encoding_profile: str
     flip: tuple[str, ...]
     rotate: int
+    keyframes: tuple[CropKeyframe, ...] = ()
+    base_region: CropRegion | None = None
 
 
 @dataclass(frozen=True)

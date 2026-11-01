@@ -5,12 +5,21 @@ import tempfile
 from pathlib import Path
 from typing import TypeAlias
 
-from video_crop.exceptions import VideoCropError
+from video_crop.exceptions import CropValidationError, VideoCropError
+from video_crop.keyframes import validate_keyframe_mappings
+from video_crop.models import KEYFRAME_INTERPOLATIONS
 from video_crop.profiles import ENCODING_PROFILES
 from video_crop.validators import parse_aspect_ratio
 
 ConfigValue: TypeAlias = (
-    str | int | float | list[int] | list[list[int]] | list[str] | None
+    str
+    | int
+    | float
+    | list[int]
+    | list[list[int]]
+    | list[str]
+    | list[dict[str, object]]
+    | None
 )
 _CONFIG_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 _POSITIONS = {
@@ -41,6 +50,8 @@ _SETTINGS = {
     "flip",
     "rotate",
     "log_file",
+    "keyframes",
+    "keyframe_interpolation",
 }
 
 
@@ -106,6 +117,18 @@ def _validate_regions(key: str, value: object, *, percentages: bool) -> None:
             raise ConfigError(
                 "Configured pixel coordinates must be non-negative and dimensions "
                 "must be positive."
+            )
+
+
+def _validate_keyframes(value: object) -> None:
+    try:
+        keyframes = validate_keyframe_mappings(value)
+    except CropValidationError as error:
+        raise ConfigError(f"Configuration keyframes: {error}") from error
+    for keyframe in keyframes:
+        if "position" in keyframe and keyframe["position"] not in _POSITIONS:
+            raise ConfigError(
+                "Configured keyframe position is not a supported crop anchor."
             )
 
 
@@ -227,6 +250,16 @@ def validate_configuration(settings: object) -> dict[str, ConfigValue]:
         or result["rotate"] not in {0, 90, 180, 270}
     ):
         raise ConfigError("Configuration rotate must be 0, 90, 180, or 270.")
+    if "keyframes" in result:
+        _validate_keyframes(result["keyframes"])
+    if "keyframe_interpolation" in result and (
+        not isinstance(result["keyframe_interpolation"], str)
+        or result["keyframe_interpolation"] not in KEYFRAME_INTERPOLATIONS
+    ):
+        raise ConfigError(
+            f"Configuration keyframe_interpolation must be one of: "
+            f"{', '.join(KEYFRAME_INTERPOLATIONS)}."
+        )
     return result
 
 

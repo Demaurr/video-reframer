@@ -2,9 +2,10 @@ import math
 import re
 from fractions import Fraction
 from pathlib import Path
+from typing import Sequence
 
 from video_crop.exceptions import CropValidationError
-from video_crop.models import CropRegion
+from video_crop.models import CropKeyframe, CropRegion
 
 _ASPECT_RATIO_PATTERN = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$")
 _CROP_POSITIONS = {
@@ -42,6 +43,30 @@ def parse_aspect_ratio(value: str | Fraction) -> Fraction:
     return ratio
 
 
+def fit_dimensions(
+    target_ratio: Fraction,
+    max_width: int,
+    max_height: int,
+    alignment: int = 2,
+) -> tuple[int, int]:
+    numerator, denominator = target_ratio.numerator, target_ratio.denominator
+    step = math.lcm(
+        alignment // math.gcd(alignment, numerator),
+        alignment // math.gcd(alignment, denominator),
+    )
+    units = min(max_width // numerator, max_height // denominator)
+    units -= units % step
+    if units >= step:
+        return numerator * units, denominator * units
+
+    width, height = max_width, max_height
+    if Fraction(width, height) > target_ratio:
+        width = math.floor(height * target_ratio)
+    else:
+        height = math.floor(width / target_ratio)
+    return width - width % alignment, height - height % alignment
+
+
 def calculate_center_crop(
     frame_width: int,
     frame_height: int,
@@ -64,22 +89,40 @@ def calculate_center_crop(
 
     target_ratio = parse_aspect_ratio(aspect_ratio)
     target_pixel_ratio = target_ratio / sample_aspect_ratio
-    if Fraction(frame_width, frame_height) > target_pixel_ratio:
-        crop_width = math.floor(frame_height * target_pixel_ratio)
-        crop_height = frame_height
-    else:
-        crop_width = frame_width
-        crop_height = math.floor(frame_width / target_pixel_ratio)
-
-    crop_width -= crop_width % alignment
-    crop_height -= crop_height % alignment
+    crop_width, crop_height = fit_dimensions(
+        target_pixel_ratio, frame_width, frame_height, alignment
+    )
     if crop_width <= 0 or crop_height <= 0:
         raise CropValidationError(
             "The requested aspect ratio is too small for the source frame."
         )
 
+    x, y = anchor_position(
+        frame_width, frame_height, crop_width, crop_height, position, alignment
+    )
+    return CropRegion(x=x, y=y, width=crop_width, height=crop_height)
+
+
+def anchor_position(
+    frame_width: int,
+    frame_height: int,
+    crop_width: int,
+    crop_height: int,
+    position: str = "center",
+    alignment: int = 2,
+) -> tuple[int, int]:
+    if position not in _CROP_POSITIONS:
+        raise CropValidationError(
+            f"Invalid crop position {position!r}; choose from "
+            f"{', '.join(sorted(_CROP_POSITIONS))}."
+        )
     horizontal_space = frame_width - crop_width
     vertical_space = frame_height - crop_height
+    if horizontal_space < 0 or vertical_space < 0:
+        raise CropValidationError(
+            f"Crop size {crop_width}x{crop_height} does not fit inside frame "
+            f"{frame_width}x{frame_height}."
+        )
     if position in {"left", "top-left", "bottom-left"}:
         x = 0
     elif position in {"right", "top-right", "bottom-right"}:
@@ -95,7 +138,69 @@ def calculate_center_crop(
     else:
         y = (vertical_space // 2)
         y -= y % alignment
-    return CropRegion(x=x, y=y, width=crop_width, height=crop_height)
+    return x, y
+
+
+def validate_keyframes(
+    keyframes: Sequence[CropKeyframe],
+    crop_width: int,
+    crop_height: int,
+    frame_width: int,
+    frame_height: int,
+    duration: float = 0.0,
+) -> None:
+    if len(keyframes) < 2:
+        raise CropValidationError(
+            "Provide at least two crop keyframes; a single position is a static "
+            "crop that --region already covers."
+        )
+    maximum_x = frame_width - crop_width
+    maximum_y = frame_height - crop_height
+    if maximum_x < 0 or maximum_y < 0:
+        raise CropValidationError(
+            f"Crop size {crop_width}x{crop_height} does not fit inside frame "
+            f"{frame_width}x{frame_height}."
+        )
+    previous: CropKeyframe | None = None
+    for keyframe in keyframes:
+        if previous is not None and keyframe.time <= previous.time:
+            raise CropValidationError(
+                f"Keyframe times must increase; {keyframe.time:g}s does not follow "
+                f"{previous.time:g}s."
+            )
+        if duration > 0 and keyframe.time > duration:
+            raise CropValidationError(
+                f"Keyframe time {keyframe.time:g}s exceeds the video duration "
+                f"({duration:.3f}s)."
+            )
+        window_width = round(crop_width / keyframe.zoom)
+        window_height = round(crop_height / keyframe.zoom)
+        if window_width < 2 or window_height < 2:
+            raise CropValidationError(
+                f"Keyframe at {keyframe.time:g}s zooms to "
+                f"{window_width}x{window_height}, which is too small to encode."
+            )
+        if window_width > frame_width or window_height > frame_height:
+            raise CropValidationError(
+                f"Keyframe at {keyframe.time:g}s zooms out to "
+                f"{window_width}x{window_height}, which is larger than frame "
+                f"{frame_width}x{frame_height}."
+            )
+        keyframe_maximum_x = frame_width - window_width
+        keyframe_maximum_y = frame_height - window_height
+        if keyframe.x > keyframe_maximum_x:
+            raise CropValidationError(
+                f"Keyframe at {keyframe.time:g}s sets x={keyframe.x}, but a "
+                f"{window_width}px wide crop can start at x={keyframe_maximum_x} "
+                "at most."
+            )
+        if keyframe.y > keyframe_maximum_y:
+            raise CropValidationError(
+                f"Keyframe at {keyframe.time:g}s sets y={keyframe.y}, but a "
+                f"{window_height}px tall crop can start at y={keyframe_maximum_y} "
+                "at most."
+            )
+        previous = keyframe
 
 
 def region_from_percentages(

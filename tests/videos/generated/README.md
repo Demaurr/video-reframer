@@ -21,6 +21,10 @@ CRF 26, and copied AAC audio.
 | `13-rotation-90` | `DCrdzShMDGd.mp4` | Clockwise 90° rotation | `--region 0 0 360 640 --rotate 90` |
 | `14-rotation-180` | `DCrdzShMDGd.mp4` | Clockwise 180° rotation | `--region 0 0 360 640 --rotate 180` |
 | `15-rotation-270` | `DCrdzShMDGd.mp4` | Clockwise 270° rotation | `--region 0 0 360 640 --rotate 270` |
+| `16-keyframe-pan` | `DCrdzShMDGd.mp4` | Moving crop between two anchors | `--aspect-ratio 1:1 --keyframe 0:top --keyframe 8:bottom` |
+| `17-keyframe-hold-then-move` | `DCrdzShMDGd.mp4` | Held framing, then a move | `--aspect-ratio 1:1 --keyframe 0:top:hold --keyframe 5:top --keyframe 8:bottom` |
+| `18-keyframe-ease` | `DCrdzShMDGd.mp4` | Eased moving crop | `--aspect-ratio 1:1 --keyframe 0:top --keyframe 8:bottom --keyframe-interpolation ease` |
+| `19-keyframe-zoom` | `DCrdzShMDGd.mp4` | Moving crop that zooms in | `--aspect-ratio 16:9 --keyframe 0:center:1 --keyframe 8:120:430:2` |
 
 For example, reproduce the percentage-and-duration example from the project
 root with:
@@ -34,6 +38,15 @@ The latest transform examples can be reproduced with:
 ```powershell
 python -m video_crop.cli.main tests\videos\DCrdzShMDGd.mp4 --region 0 0 360 640 --flip horizontal --preset ultrafast --crf 26 --output tests\videos\generated\11-horizontal-flip\horizontal-flip.mp4
 python -m video_crop.cli.main tests\videos\DCrdzShMDGd.mp4 --region 0 0 360 640 --rotate 90 --preset ultrafast --crf 26 --output tests\videos\generated\13-rotation-90\rotate-90.mp4
+```
+
+The keyframe examples can be reproduced with:
+
+```powershell
+python -m video_crop.cli.main tests\videos\DCrdzShMDGd.mp4 --aspect-ratio 1:1 --keyframe 0:top --keyframe 8:bottom --preset ultrafast --crf 26 --output tests\videos\generated\16-keyframe-pan\pan-top-to-bottom.mp4
+python -m video_crop.cli.main tests\videos\DCrdzShMDGd.mp4 --aspect-ratio 1:1 --keyframe 0:top:hold --keyframe 5:top --keyframe 8:bottom --preset ultrafast --crf 26 --output tests\videos\generated\17-keyframe-hold-then-move\hold-then-pan.mp4
+python -m video_crop.cli.main tests\videos\DCrdzShMDGd.mp4 --aspect-ratio 1:1 --keyframe 0:top --keyframe 8:bottom --keyframe-interpolation ease --preset ultrafast --crf 26 --output tests\videos\generated\18-keyframe-ease\ease-top-to-bottom.mp4
+python -m video_crop.cli.main tests\videos\DCrdzShMDGd.mp4 --aspect-ratio 16:9 --keyframe 0:center:1 --keyframe 8:120:430:2 --preset ultrafast --crf 26 --output tests\videos\generated\19-keyframe-zoom\zoom-in.mp4
 ```
 
 Generated video files are local test artifacts and are intentionally ignored
