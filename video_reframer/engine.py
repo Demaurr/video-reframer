@@ -6,6 +6,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Callable, Sequence
 
+from video_reframer._process import NO_WINDOW
 from video_reframer.exceptions import (
     CropValidationError,
     FFmpegNotFoundError,
@@ -418,6 +419,7 @@ class VideoCropper:
                     capture_output=True,
                     text=True,
                     check=False,
+                    creationflags=NO_WINDOW,
                 )
             except OSError as error:
                 raise ProcessingError(f"Could not run FFmpeg: {error}") from error
@@ -438,6 +440,7 @@ class VideoCropper:
                     encoding="utf-8",
                     errors="replace",
                     bufsize=1,
+                    creationflags=NO_WINDOW,
                 )
             except OSError as error:
                 raise ProcessingError(f"Could not run FFmpeg: {error}") from error

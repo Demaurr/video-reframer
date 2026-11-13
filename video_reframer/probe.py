@@ -6,6 +6,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from video_reframer._process import NO_WINDOW
 from video_reframer.exceptions import FFmpegNotFoundError, ProbeError
 from video_reframer.models import VideoInfo
 
@@ -74,6 +75,7 @@ def probe_video(input_path: str | Path, ffprobe_path: str = "ffprobe") -> VideoI
             capture_output=True,
             text=True,
             check=False,
+            creationflags=NO_WINDOW,
         )
     except OSError as error:
         raise ProbeError(f"Could not run FFprobe: {error}") from error
