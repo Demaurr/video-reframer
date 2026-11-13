@@ -1,3 +1,4 @@
+from video_reframer._version import __version__
 from video_reframer.engine import VideoCropper
 from video_reframer.exceptions import (
     CropValidationError,
@@ -20,6 +21,7 @@ from video_reframer.profiles import ENCODING_PROFILES, encoding_profile_settings
 from video_reframer.validators import calculate_center_crop, region_from_percentages
 
 __all__ = [
+    "__version__",
     "CropRegion",
     "CropRequest",
     "CropPlan",

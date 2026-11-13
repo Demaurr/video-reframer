@@ -8,6 +8,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Sequence
 
+from video_reframer._version import __version__
 from video_reframer.config import (
     ConfigError,
     delete_configuration,
@@ -398,6 +399,9 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="video-reframer",
         description="Crop a video frame while preserving its duration and audio.",
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {__version__}"
     )
     parser.add_argument("input", type=Path, help="input video path")
     parser.add_argument("-o", "--output", type=Path, help="output video path")

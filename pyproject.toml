@@ -4,17 +4,32 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "video-reframer"
-version = "0.1.0"
-description = "Reusable FFmpeg-backed video crop engine and CLI"
+dynamic = ["version"]
+description = "FFmpeg-backed video reframing (crop, pan, zoom) library and CLI"
 readme = "README.md"
 requires-python = ">=3.10"
+# The library and CLI have no runtime dependencies (FFmpeg/FFprobe must be on PATH).
+# The optional desktop app is a separate distribution: video-reframer-gui.
 dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Video :: Conversion",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
 
 [project.scripts]
 video-reframer = "video_reframer.cli.main:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "video_reframer._version.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["video_reframer*"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "gui/tests"]
