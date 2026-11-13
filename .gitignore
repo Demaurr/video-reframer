@@ -8,3 +8,7 @@ tests/videos/*_cropped.mp4
 tests/videos/generated/**/*.mp4
 *.mp4
 logs/
+__pycache__/
+*.db
+*.db-wal
+*.db-shm
