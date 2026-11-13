@@ -1,4 +1,4 @@
-from video_crop.exceptions import CropValidationError
+from video_reframer.exceptions import CropValidationError
 
 ENCODING_PROFILES: dict[str, tuple[int, str]] = {
     "fast": (23, "ultrafast"),

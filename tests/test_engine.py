@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from video_crop import CropRegion, CropRequest, CropValidationError, VideoCropper
+from video_reframer import CropRegion, CropRequest, CropValidationError, VideoCropper
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_VIDEO = ROOT / "tests" / "videos" / "DCrdzShMDGd.mp4"
@@ -411,7 +411,7 @@ def test_horizontal_flip_reverses_frame_content(tmp_path: Path) -> None:
 def test_cli_accepts_repeated_regions_and_output_directory(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     output_dir = tmp_path / "batch"
     result = main(
@@ -469,7 +469,7 @@ def test_crop_many_requires_regions_and_distinct_outputs(tmp_path: Path) -> None
 def test_cli_accepts_repeated_percentage_regions(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     output_dir = tmp_path / "percentage-batch"
     result = main(
@@ -506,7 +506,7 @@ def test_cli_accepts_repeated_percentage_regions(
 def test_cli_accepts_independent_crop_job_settings(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     output_dir = tmp_path / "independent-jobs"
     result = main(
@@ -540,7 +540,7 @@ def test_cli_accepts_independent_crop_job_settings(
     reason="FFmpeg and FFprobe are required for integration tests",
 )
 def test_cli_supports_flip_and_rotation(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     output = tmp_path / "flipped-rotated.mp4"
     result = main(
@@ -580,7 +580,7 @@ def test_cli_dry_run_validates_and_displays_single_crop_without_encoding(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     def fail_if_called(*args: object, **kwargs: object) -> None:
         raise AssertionError("dry run must not encode")
@@ -627,7 +627,7 @@ def test_cli_dry_run_uses_encoding_profile_and_explicit_overrides(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     def fail_if_called(*args: object, **kwargs: object) -> None:
         raise AssertionError("dry run must not encode")
@@ -667,7 +667,7 @@ def test_cli_dry_run_supports_batch_jobs_without_creating_output_directory(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     def fail_if_called(*args: object, **kwargs: object) -> None:
         raise AssertionError("dry run must not encode")
@@ -710,7 +710,7 @@ def test_cli_dry_run_supports_repeated_regions(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     def fail_if_called(*args: object, **kwargs: object) -> None:
         raise AssertionError("dry run must not encode")
@@ -752,7 +752,7 @@ def test_cli_dry_run_supports_repeated_regions(
 def test_cli_dry_run_rejects_invalid_crop_settings(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     result = main(
         [
@@ -783,7 +783,7 @@ def test_cli_dry_run_honors_overwrite_without_touching_existing_output(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     def fail_if_called(*args: object, **kwargs: object) -> None:
         raise AssertionError("dry run must not encode")
@@ -836,7 +836,7 @@ def test_cli_dry_run_rejects_invalid_job_definitions(
     job: str,
     error: str,
 ) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     result = main(
         [
@@ -857,7 +857,7 @@ def test_cli_dry_run_rejects_invalid_job_definitions(
 def test_crop_error_explains_available_size(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     result = main(
         [
@@ -885,7 +885,7 @@ def test_crop_error_explains_available_size(
 def test_cli_reports_crop_result_and_retained_percentage(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     output = tmp_path / "cli-crop.mp4"
     result = main(
@@ -923,7 +923,7 @@ def test_cli_reports_crop_result_and_retained_percentage(
 def test_cli_crops_using_relative_percentages(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     output = tmp_path / "percent-crop.mp4"
     result = main(
@@ -954,7 +954,7 @@ def test_cli_crops_using_relative_percentages(
 def test_cli_accepts_aspect_ratio_position(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     output = tmp_path / "top-square.mp4"
     result = main(
@@ -1061,7 +1061,7 @@ def test_crop_rejects_invalid_time_intervals(
 def test_cli_accepts_time_interval_with_percentage_region(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from video_crop.cli.main import main
+    from video_reframer.cli.main import main
 
     output = tmp_path / "percent-trim.mp4"
     result = main(

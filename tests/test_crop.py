@@ -2,8 +2,8 @@ from fractions import Fraction
 
 import pytest
 
-from video_crop import CropRegion, CropRequest, CropValidationError
-from video_crop.validators import (
+from video_reframer import CropRegion, CropRequest, CropValidationError
+from video_reframer.validators import (
     calculate_center_crop,
     parse_aspect_ratio,
     region_from_percentages,

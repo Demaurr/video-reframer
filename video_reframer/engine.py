@@ -6,18 +6,18 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Callable, Sequence
 
-from video_crop.exceptions import (
+from video_reframer.exceptions import (
     CropValidationError,
     FFmpegNotFoundError,
     ProcessingError,
 )
-from video_crop.keyframes import (
+from video_reframer.keyframes import (
     has_zoom,
     keyframe_expression,
     keyframe_output_size,
     keyframe_window,
 )
-from video_crop.models import (
+from video_reframer.models import (
     CropKeyframe,
     CropPlan,
     CropProgress,
@@ -25,9 +25,9 @@ from video_crop.models import (
     CropRequest,
     VideoInfo,
 )
-from video_crop.probe import probe_video
-from video_crop.profiles import encoding_profile_settings
-from video_crop.validators import (
+from video_reframer.probe import probe_video
+from video_reframer.profiles import encoding_profile_settings
+from video_reframer.validators import (
     calculate_center_crop,
     parse_aspect_ratio,
     validate_keyframes,
@@ -414,7 +414,10 @@ class VideoCropper:
         if progress_callback is None:
             try:
                 result = subprocess.run(
-                    command, capture_output=True, text=True, check=False
+                    command,
+                    capture_output=True,
+                    text=True,
+                    check=False,
                 )
             except OSError as error:
                 raise ProcessingError(f"Could not run FFmpeg: {error}") from error

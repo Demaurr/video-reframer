@@ -8,21 +8,21 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Sequence
 
-from video_crop.config import (
+from video_reframer.config import (
     ConfigError,
     delete_configuration,
     list_configurations,
     load_configuration,
     save_configuration,
 )
-from video_crop.engine import VideoCropper
-from video_crop.exceptions import CropValidationError, VideoCropError
-from video_crop.keyframes import (
+from video_reframer.engine import VideoCropper
+from video_reframer.exceptions import CropValidationError, VideoCropError
+from video_reframer.keyframes import (
     keyframe_position,
     keyframes_from_mappings,
     validate_keyframe_mappings,
 )
-from video_crop.models import (
+from video_reframer.models import (
     KEYFRAME_INTERPOLATIONS,
     CropKeyframe,
     CropPlan,
@@ -31,8 +31,8 @@ from video_crop.models import (
     CropRequest,
     VideoInfo,
 )
-from video_crop.profiles import ENCODING_PROFILES, encoding_profile_settings
-from video_crop.validators import (
+from video_reframer.profiles import ENCODING_PROFILES, encoding_profile_settings
+from video_reframer.validators import (
     calculate_center_crop,
     parse_aspect_ratio,
     region_from_percentages,
@@ -396,7 +396,7 @@ def _job_request(
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="video-crop",
+        prog="video-reframer",
         description="Crop a video frame while preserving its duration and audio.",
     )
     parser.add_argument("input", type=Path, help="input video path")
@@ -498,7 +498,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--log-file",
         type=Path,
-        help="write the operation log to this file (default: logs/video-crop.log)",
+        help="write the operation log to this file (default: logs/video-reframer.log)",
     )
     parser.add_argument("--video-codec")
     parser.add_argument("--audio-codec")
@@ -542,7 +542,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _configuration_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="video-crop config")
+    parser = argparse.ArgumentParser(prog="video-reframer config")
     commands = parser.add_subparsers(dest="command", required=True)
     create = commands.add_parser("create", help="create a named configuration")
     create.add_argument("name")
@@ -699,10 +699,10 @@ def _configure_logging(log_file: Path | None) -> logging.Logger:
     path = (
         log_file.expanduser()
         if log_file is not None
-        else Path.cwd() / "logs" / "video-crop.log"
+        else Path.cwd() / "logs" / "video-reframer.log"
     )
     path.parent.mkdir(parents=True, exist_ok=True)
-    logger = logging.getLogger("video_crop.cli")
+    logger = logging.getLogger("video_reframer.cli")
     for handler in logger.handlers[:]:
         logger.removeHandler(handler)
         handler.close()
@@ -1194,7 +1194,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return _main(argv)
     finally:
-        logger = logging.getLogger("video_crop.cli")
+        logger = logging.getLogger("video_reframer.cli")
         for handler in logger.handlers[:]:
             logger.removeHandler(handler)
             handler.close()

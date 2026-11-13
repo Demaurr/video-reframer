@@ -30,23 +30,23 @@ For example, reproduce the percentage-and-duration example from the project
 root with:
 
 ```powershell
-python -m video_crop.cli.main tests\videos\DCrdzShMDGd.mp4 --region-percent 0 0 100 50 --duration 2:4 --preset ultrafast --crf 26 --output tests\videos\generated\08-combined-percentage-and-duration\percentage-region-seconds-2-through-4.mp4
+python -m video_reframer.cli.main tests\videos\DCrdzShMDGd.mp4 --region-percent 0 0 100 50 --duration 2:4 --preset ultrafast --crf 26 --output tests\videos\generated\08-combined-percentage-and-duration\percentage-region-seconds-2-through-4.mp4
 ```
 
 The latest transform examples can be reproduced with:
 
 ```powershell
-python -m video_crop.cli.main tests\videos\DCrdzShMDGd.mp4 --region 0 0 360 640 --flip horizontal --preset ultrafast --crf 26 --output tests\videos\generated\11-horizontal-flip\horizontal-flip.mp4
-python -m video_crop.cli.main tests\videos\DCrdzShMDGd.mp4 --region 0 0 360 640 --rotate 90 --preset ultrafast --crf 26 --output tests\videos\generated\13-rotation-90\rotate-90.mp4
+python -m video_reframer.cli.main tests\videos\DCrdzShMDGd.mp4 --region 0 0 360 640 --flip horizontal --preset ultrafast --crf 26 --output tests\videos\generated\11-horizontal-flip\horizontal-flip.mp4
+python -m video_reframer.cli.main tests\videos\DCrdzShMDGd.mp4 --region 0 0 360 640 --rotate 90 --preset ultrafast --crf 26 --output tests\videos\generated\13-rotation-90\rotate-90.mp4
 ```
 
 The keyframe examples can be reproduced with:
 
 ```powershell
-python -m video_crop.cli.main tests\videos\DCrdzShMDGd.mp4 --aspect-ratio 1:1 --keyframe 0:top --keyframe 8:bottom --preset ultrafast --crf 26 --output tests\videos\generated\16-keyframe-pan\pan-top-to-bottom.mp4
-python -m video_crop.cli.main tests\videos\DCrdzShMDGd.mp4 --aspect-ratio 1:1 --keyframe 0:top:hold --keyframe 5:top --keyframe 8:bottom --preset ultrafast --crf 26 --output tests\videos\generated\17-keyframe-hold-then-move\hold-then-pan.mp4
-python -m video_crop.cli.main tests\videos\DCrdzShMDGd.mp4 --aspect-ratio 1:1 --keyframe 0:top --keyframe 8:bottom --keyframe-interpolation ease --preset ultrafast --crf 26 --output tests\videos\generated\18-keyframe-ease\ease-top-to-bottom.mp4
-python -m video_crop.cli.main tests\videos\DCrdzShMDGd.mp4 --aspect-ratio 16:9 --keyframe 0:center:1 --keyframe 8:120:430:2 --preset ultrafast --crf 26 --output tests\videos\generated\19-keyframe-zoom\zoom-in.mp4
+python -m video_reframer.cli.main tests\videos\DCrdzShMDGd.mp4 --aspect-ratio 1:1 --keyframe 0:top --keyframe 8:bottom --preset ultrafast --crf 26 --output tests\videos\generated\16-keyframe-pan\pan-top-to-bottom.mp4
+python -m video_reframer.cli.main tests\videos\DCrdzShMDGd.mp4 --aspect-ratio 1:1 --keyframe 0:top:hold --keyframe 5:top --keyframe 8:bottom --preset ultrafast --crf 26 --output tests\videos\generated\17-keyframe-hold-then-move\hold-then-pan.mp4
+python -m video_reframer.cli.main tests\videos\DCrdzShMDGd.mp4 --aspect-ratio 1:1 --keyframe 0:top --keyframe 8:bottom --keyframe-interpolation ease --preset ultrafast --crf 26 --output tests\videos\generated\18-keyframe-ease\ease-top-to-bottom.mp4
+python -m video_reframer.cli.main tests\videos\DCrdzShMDGd.mp4 --aspect-ratio 16:9 --keyframe 0:center:1 --keyframe 8:120:430:2 --preset ultrafast --crf 26 --output tests\videos\generated\19-keyframe-zoom\zoom-in.mp4
 ```
 
 Generated video files are local test artifacts and are intentionally ignored

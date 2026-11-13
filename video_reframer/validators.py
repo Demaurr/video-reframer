@@ -4,8 +4,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Sequence
 
-from video_crop.exceptions import CropValidationError
-from video_crop.models import CropKeyframe, CropRegion
+from video_reframer.exceptions import CropValidationError
+from video_reframer.models import CropKeyframe, CropRegion
 
 _ASPECT_RATIO_PATTERN = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$")
 _CROP_POSITIONS = {

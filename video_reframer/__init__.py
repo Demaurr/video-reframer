@@ -1,13 +1,13 @@
-from video_crop.engine import VideoCropper
-from video_crop.exceptions import (
+from video_reframer.engine import VideoCropper
+from video_reframer.exceptions import (
     CropValidationError,
     FFmpegNotFoundError,
     ProcessingError,
     ProbeError,
     VideoCropError,
 )
-from video_crop.keyframes import keyframe_expression, keyframe_position
-from video_crop.models import (
+from video_reframer.keyframes import keyframe_expression, keyframe_position
+from video_reframer.models import (
     KEYFRAME_INTERPOLATIONS,
     CropKeyframe,
     CropPlan,
@@ -16,8 +16,8 @@ from video_crop.models import (
     CropRequest,
     VideoInfo,
 )
-from video_crop.profiles import ENCODING_PROFILES, encoding_profile_settings
-from video_crop.validators import calculate_center_crop, region_from_percentages
+from video_reframer.profiles import ENCODING_PROFILES, encoding_profile_settings
+from video_reframer.validators import calculate_center_crop, region_from_percentages
 
 __all__ = [
     "CropRegion",

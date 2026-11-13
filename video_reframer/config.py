@@ -5,11 +5,11 @@ import tempfile
 from pathlib import Path
 from typing import TypeAlias
 
-from video_crop.exceptions import CropValidationError, VideoCropError
-from video_crop.keyframes import validate_keyframe_mappings
-from video_crop.models import KEYFRAME_INTERPOLATIONS
-from video_crop.profiles import ENCODING_PROFILES
-from video_crop.validators import parse_aspect_ratio
+from video_reframer.exceptions import CropValidationError, VideoCropError
+from video_reframer.keyframes import validate_keyframe_mappings
+from video_reframer.models import KEYFRAME_INTERPOLATIONS
+from video_reframer.profiles import ENCODING_PROFILES
+from video_reframer.validators import parse_aspect_ratio
 
 ConfigValue: TypeAlias = (
     str
@@ -60,16 +60,16 @@ class ConfigError(VideoCropError):
 
 
 def configuration_directory() -> Path:
-    override = os.environ.get("VIDEO_CROP_CONFIG_HOME")
+    override = os.environ.get("VIDEO_REFRAMER_CONFIG_HOME")
     if override:
         return Path(override).expanduser()
     if os.name == "nt":
         base = os.environ.get("APPDATA")
         if base:
-            return Path(base) / "video-crop" / "configs"
+            return Path(base) / "video-reframer" / "configs"
     xdg_config = os.environ.get("XDG_CONFIG_HOME")
     base_path = Path(xdg_config).expanduser() if xdg_config else Path.home() / ".config"
-    return base_path / "video-crop" / "configs"
+    return base_path / "video-reframer" / "configs"
 
 
 def _validate_name(name: str) -> str:

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from video_crop.cli.main import main
+from video_reframer.cli.main import main
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_VIDEO = ROOT / "tests" / "videos" / "DCrdzShMDGd.mp4"
@@ -12,7 +12,7 @@ SAMPLE_VIDEO = ROOT / "tests" / "videos" / "DCrdzShMDGd.mp4"
 def test_config_cli_creates_lists_shows_and_deletes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("VIDEO_CROP_CONFIG_HOME", str(tmp_path / "configs"))
+    monkeypatch.setenv("VIDEO_REFRAMER_CONFIG_HOME", str(tmp_path / "configs"))
 
     assert main(["config", "create", "vertical", "--aspect-ratio", "9:16"]) == 0
     assert main(["config", "list"]) == 0
@@ -33,7 +33,7 @@ def test_cli_config_defaults_and_command_line_overrides(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setenv("VIDEO_CROP_CONFIG_HOME", str(tmp_path / "configs"))
+    monkeypatch.setenv("VIDEO_REFRAMER_CONFIG_HOME", str(tmp_path / "configs"))
     assert main(
         [
             "config",
@@ -126,6 +126,6 @@ def test_cli_default_log_file_records_failures(
 
     assert result == 2
     assert "exceeds frame" in capsys.readouterr().err
-    log_file = tmp_path / "logs" / "video-crop.log"
+    log_file = tmp_path / "logs" / "video-reframer.log"
     assert log_file.is_file()
     assert "Video crop failed" in log_file.read_text(encoding="utf-8")

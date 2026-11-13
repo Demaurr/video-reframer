@@ -6,8 +6,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from video_crop.exceptions import FFmpegNotFoundError, ProbeError
-from video_crop.models import VideoInfo
+from video_reframer.exceptions import FFmpegNotFoundError, ProbeError
+from video_reframer.models import VideoInfo
 
 
 def _fraction(value: str | None, default: Fraction) -> Fraction:
@@ -69,7 +69,12 @@ def probe_video(input_path: str | Path, ffprobe_path: str = "ffprobe") -> VideoI
         str(path),
     ]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
     except OSError as error:
         raise ProbeError(f"Could not run FFprobe: {error}") from error
     if result.returncode:

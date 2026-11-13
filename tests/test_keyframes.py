@@ -7,7 +7,7 @@ import pytest
 
 from fractions import Fraction
 
-from video_crop import (
+from video_reframer import (
     CropKeyframe,
     CropRegion,
     CropRequest,
@@ -16,14 +16,14 @@ from video_crop import (
     keyframe_expression,
     keyframe_position,
 )
-from video_crop.keyframes import (
+from video_reframer.keyframes import (
     has_zoom,
     keyframe_output_size,
     keyframe_window,
     keyframe_zoom,
 )
-from video_crop.cli.main import main
-from video_crop.config import ConfigError, validate_configuration
+from video_reframer.cli.main import main
+from video_reframer.config import ConfigError, validate_configuration
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_VIDEO = ROOT / "tests" / "videos" / "DCrdzShMDGd.mp4"

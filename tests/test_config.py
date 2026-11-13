@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from video_crop.config import (
+from video_reframer.config import (
     ConfigError,
     delete_configuration,
     list_configurations,
@@ -16,7 +16,7 @@ from video_crop.config import (
 def test_named_configurations_can_be_saved_loaded_listed_and_deleted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("VIDEO_CROP_CONFIG_HOME", str(tmp_path / "settings"))
+    monkeypatch.setenv("VIDEO_REFRAMER_CONFIG_HOME", str(tmp_path / "settings"))
     settings = {
         "encoding_profile": "small",
         "region": [20, 30, 400, 600],
@@ -36,7 +36,7 @@ def test_named_configurations_can_be_saved_loaded_listed_and_deleted(
 def test_save_configuration_requires_force_to_replace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("VIDEO_CROP_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("VIDEO_REFRAMER_CONFIG_HOME", str(tmp_path))
     save_configuration("fast", {"encoding_profile": "fast"})
 
     with pytest.raises(ConfigError, match="already exists"):
@@ -74,7 +74,7 @@ def test_config_name_cannot_escape_configuration_directory(tmp_path: Path) -> No
 def test_corrupt_config_is_reported_instead_of_ignored(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("VIDEO_CROP_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("VIDEO_REFRAMER_CONFIG_HOME", str(tmp_path))
     (tmp_path / "broken.json").write_text("{ invalid", encoding="utf-8")
 
     with pytest.raises(ConfigError, match="Could not read configuration"):
@@ -84,7 +84,7 @@ def test_corrupt_config_is_reported_instead_of_ignored(
 def test_config_file_contains_readable_json(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("VIDEO_CROP_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("VIDEO_REFRAMER_CONFIG_HOME", str(tmp_path))
     path = save_configuration("balanced", {"encoding_profile": "balanced"})
 
     assert json.loads(path.read_text(encoding="utf-8")) == {

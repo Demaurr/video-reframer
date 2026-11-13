@@ -2,9 +2,9 @@ import math
 from fractions import Fraction
 from typing import Sequence
 
-from video_crop.exceptions import CropValidationError
-from video_crop.models import KEYFRAME_INTERPOLATIONS, CropKeyframe
-from video_crop.validators import anchor_position, fit_dimensions
+from video_reframer.exceptions import CropValidationError
+from video_reframer.models import KEYFRAME_INTERPOLATIONS, CropKeyframe
+from video_reframer.validators import anchor_position, fit_dimensions
 
 
 def _number(value: float) -> str:

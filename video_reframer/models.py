@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
-from video_crop.exceptions import CropValidationError
+from video_reframer.exceptions import CropValidationError
 
 KEYFRAME_INTERPOLATIONS = ("linear", "hold", "ease")
 
