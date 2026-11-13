@@ -1,22 +1,34 @@
-# Video Crop
+# video-reframer
 
-A small, independently reusable Python video crop engine with an FFmpeg-backed
-CLI. The CLI and Python API use the same crop and validation logic. FFmpeg and
-FFprobe must be installed and available on `PATH`; no Python runtime
-dependencies are required.
+A small, independently reusable Python video reframing library (crop, pan and
+zoom) with an FFmpeg-backed CLI. The CLI and Python API use the same crop and
+validation logic. FFmpeg and FFprobe must be installed and available on `PATH`;
+no Python runtime dependencies are required.
+
+The project ships as two distributions from one repository:
+
+| Distribution | Contents | Dependencies |
+| --- | --- | --- |
+| `video-reframer` | `video_reframer` library + `video-reframer` CLI | none |
+| `video-reframer-gui` | PySide6 desktop editor (`video-reframer-gui`) | `video-reframer`, PySide6 |
 
 ## Install
 
 From this directory:
 
 ```powershell
-python -m pip install .
+python -m pip install .          # library + CLI only
+python -m pip install ./gui      # optional: desktop app (also installs the library)
 ```
+
+Check the installed version with `video-reframer --version` or
+`video_reframer.__version__`. Versions follow [Semantic Versioning](https://semver.org/);
+see [CHANGELOG.md](CHANGELOG.md).
 
 Or run the CLI directly without installing:
 
 ```powershell
-python -m video_crop.cli.main input.mp4 --region 400 100 800 800 --output cropped.mp4
+python -m video_reframer.cli.main input.mp4 --region 400 100 800 800 --output cropped.mp4
 ```
 
 ## CLI
@@ -24,7 +36,7 @@ python -m video_crop.cli.main input.mp4 --region 400 100 800 800 --output croppe
 Choose a display-oriented pixel rectangle:
 
 ```powershell
-video-crop input.mp4 --region 400 100 800 800 --output cropped.mp4
+video-reframer input.mp4 --region 400 100 800 800 --output cropped.mp4
 ```
 
 Add `--dry-run` to validate the crop and print the resolved region, output
@@ -32,7 +44,7 @@ dimensions, timeline interval, and encoding settings without encoding or
 creating output files/directories:
 
 ```powershell
-video-crop input.mp4 --region 400 100 800 800 --start-time 1 --end-time 4 `
+video-reframer input.mp4 --region 400 100 800 800 --start-time 1 --end-time 4 `
     --output cropped.mp4 --dry-run
 ```
 
@@ -40,7 +52,7 @@ Repeat `--region` to export multiple pixel crops from one input. Each output
 is named from the input file and numbered in the selected output directory:
 
 ```powershell
-python -m video_crop.cli.main input.mp4 `
+python -m video_reframer.cli.main input.mp4 `
     --region 0 0 800 800 `
     --region 400 100 800 800 `
     --output-dir crops
@@ -58,7 +70,7 @@ encoding profile, flip, and rotation. For example, crop one region from 1–4
 seconds and another from 6–9:
 
 ```powershell
-python -m video_crop.cli.main input.mp4 `
+python -m video_reframer.cli.main input.mp4 `
     --job '{"region":[0,0,800,800],"start_time":1,"end_time":4,"resize":"720x720","crf":20}' `
     --job '{"region_percent":[25,10,50,80],"duration":"6:9","encoding_profile":"fast"}' `
     --output-dir crops
@@ -80,7 +92,7 @@ a named `position`, plus an optional `interpolation`. A job-level
 each output its own motion, which repeated `--keyframe` options cannot express:
 
 ```powershell
-python -m video_crop.cli.main input.mp4 --output-dir crops `
+python -m video_reframer.cli.main input.mp4 --output-dir crops `
     --job '{"aspect_ratio":"1:1","keyframes":[{"time":0,"position":"top"},{"time":8,"position":"bottom"}],"keyframe_interpolation":"ease"}' `
     --job '{"region":[0,0,360,640],"keyframes":[{"time":0,"x":0,"y":0},{"time":5,"x":360,"y":0}],"duration":"1:6"}'
 ```
@@ -89,7 +101,7 @@ Or specify the crop rectangle as percentages of the source frame width and
 height:
 
 ```powershell
-video-crop input.mp4 --region-percent 25 10 50 80 --output cropped.mp4
+video-reframer input.mp4 --region-percent 25 10 50 80 --output cropped.mp4
 ```
 
 Percentage values are `X`, `Y`, `WIDTH`, and `HEIGHT`, each from 0 to 100.
@@ -103,7 +115,7 @@ Times are measured in seconds from the beginning of the input. Omit either
 bound to use the start or end of the video:
 
 ```powershell
-video-crop input.mp4 --region-percent 25 10 50 80 --start-time 12.5 --end-time 30 --output clip.mp4
+video-reframer input.mp4 --region-percent 25 10 50 80 --start-time 12.5 --end-time 30 --output clip.mp4
 ```
 
 The selected interval is applied to both video and audio. Progress reflects
@@ -131,8 +143,8 @@ argument to `VideoCropper.crop`.
 Or create a centered crop using a common aspect ratio:
 
 ```powershell
-video-crop input.mp4 --aspect-ratio 9:16 --output vertical.mp4
-video-crop input.mp4 --aspect-ratio 1:1 --resize 1080x1080 --output square.mp4
+video-reframer input.mp4 --aspect-ratio 9:16 --output vertical.mp4
+video-reframer input.mp4 --aspect-ratio 1:1 --resize 1080x1080 --output square.mp4
 ```
 
 Position an aspect-ratio crop using an anchor. Anchors are `center`, `top`,
@@ -143,14 +155,14 @@ so a 16:9 crop of a 720x1280 frame is 704x396 rather than a 720x404 box that is
 only approximately 16:9:
 
 ```powershell
-video-crop input.mp4 --aspect-ratio 9:16 --position top --output vertical-top.mp4
+video-reframer input.mp4 --aspect-ratio 9:16 --position top --output vertical-top.mp4
 ```
 
 Flip or rotate the cropped frame:
 
 ```powershell
-video-crop input.mp4 --region 400 100 800 800 --flip horizontal --output flipped.mp4
-video-crop input.mp4 --region 400 100 800 800 --rotate 90 --output rotated.mp4
+video-reframer input.mp4 --region 400 100 800 800 --flip horizontal --output flipped.mp4
+video-reframer input.mp4 --region 400 100 800 800 --rotate 90 --output rotated.mp4
 ```
 
 `--flip` accepts `horizontal` or `vertical`; repeat it to apply both flips.
@@ -167,7 +179,7 @@ window keeps a fixed size and only its position changes, so a subject can stay
 framed for the whole clip:
 
 ```powershell
-video-crop input.mp4 --region 0 0 800 800 `
+video-reframer input.mp4 --region 0 0 800 800 `
     --keyframe 0:100:100 `
     --keyframe 5:300:100 `
     --keyframe 10:500:100 `
@@ -184,7 +196,7 @@ A keyframe takes either pixels (`TIME:X:Y`) or a named anchor
 (`TIME:ANCHOR`), using the same anchors as `--position`:
 
 ```powershell
-video-crop input.mp4 --aspect-ratio 1:1 --keyframe 0:top --keyframe 8:bottom `
+video-reframer input.mp4 --aspect-ratio 1:1 --keyframe 0:top --keyframe 8:bottom `
     --output pan-down.mp4
 ```
 
@@ -194,7 +206,7 @@ then jumps, and `ease` accelerates and decelerates. `--keyframe-interpolation`
 changes the default for keyframes that do not name one:
 
 ```powershell
-video-crop input.mp4 --aspect-ratio 9:16 `
+video-reframer input.mp4 --aspect-ratio 9:16 `
     --keyframe 1:center:hold `
     --keyframe 110:center `
     --keyframe 200:top-left `
@@ -219,7 +231,7 @@ as position. `1` is the base window, `2` is twice as close (a half-size
 window), `0.5` would be twice as wide. Add it after the position:
 
 ```powershell
-video-crop input.mp4 --aspect-ratio 16:9 `
+video-reframer input.mp4 --aspect-ratio 16:9 `
     --keyframe 0:center:1 `
     --keyframe 8:120:430:2 `
     --output zoom-in.mp4
@@ -251,9 +263,9 @@ object instead.
 Choose a named profile for common speed/size tradeoffs:
 
 ```powershell
-video-crop input.mp4 --region 400 100 800 800 --encoding-profile fast --output fast.mp4
-video-crop input.mp4 --region 400 100 800 800 --encoding-profile balanced --output balanced.mp4
-video-crop input.mp4 --region 400 100 800 800 --encoding-profile small --output small.mp4
+video-reframer input.mp4 --region 400 100 800 800 --encoding-profile fast --output fast.mp4
+video-reframer input.mp4 --region 400 100 800 800 --encoding-profile balanced --output balanced.mp4
+video-reframer input.mp4 --region 400 100 800 800 --encoding-profile small --output small.mp4
 ```
 
 `fast` uses CRF 23 with FFmpeg's `ultrafast` preset, `balanced` uses the
@@ -271,123 +283,42 @@ include a crop region or aspect ratio, position, time bounds, resize, codecs,
 encoding profile, CRF/preset overrides, flips, rotation, and a log-file path:
 
 ```powershell
-video-crop config create socials `
+video-reframer config create socials `
     --aspect-ratio 9:16 --position top `
     --start-time 1 --end-time 8 `
     --encoding-profile small `
     --log-file logs/socials.log
 
-video-crop config list
-video-crop config show socials
-video-crop input.mp4 --config socials --output vertical.mp4
+video-reframer config list
+video-reframer config show socials
+video-reframer input.mp4 --config socials --output vertical.mp4
 ```
 
 Command-line options override saved values. For example, pass a different
 `--region` or `--encoding-profile` when applying a configuration to customize
-that run. Use `video-crop config create socials --force ...` to replace an
-existing configuration, or `video-crop config delete socials` to remove it.
+that run. Use `video-reframer config create socials --force ...` to replace an
+existing configuration, or `video-reframer config delete socials` to remove it.
 Configurations are stored as readable JSON files in the user's configuration
-directory (`%APPDATA%\video-crop\configs` on Windows, or
-`~/.config/video-crop/configs` on other platforms). Set
-`VIDEO_CROP_CONFIG_HOME` to use a different directory.
+directory (`%APPDATA%\video-reframer\configs` on Windows, or
+`~/.config/video-reframer/configs` on other platforms). Set
+`VIDEO_REFRAMER_CONFIG_HOME` to use a different directory.
 
-Each crop command writes an operation log to `logs/video-crop.log` under the
+Each crop command writes an operation log to `logs/video-reframer.log` under the
 current working directory. Supply `--log-file PATH` to select another file;
 the option can also be saved in a named configuration. Parent directories are
 created automatically. `--log-file` on the command line overrides the saved
 log path.
 
-## Desktop test application
+## Desktop app
 
-Launch the Tkinter-based tester with:
-
-```powershell
-python -m video_crop.desktop.main
-```
-
-The UI uses the same Python crop API as the CLI. Settings are grouped into
-**Crop**, **Timing**, **Motion**, and **Output** tabs beside the preview, with
-the queued crop jobs and the export button always visible below them. It
-provides source metadata and a frame preview with the crop overlay,
-pixel/percentage/aspect-ratio crop settings, position anchors, time bounds,
-resizing, encoding options, and live progress. Each queued crop job keeps its
-own settings. Select a job and choose
-**Edit selected** to load its settings, then choose **Update selected** to save
-changes. Add jobs to create multiple outputs from the same source; outputs are
-numbered beside the selected output path. Tkinter is included with many Python
-installations; FFmpeg and FFprobe must be available on `PATH`. Select the
-encoding profile for a job; the CRF and FFmpeg preset fields update to its
-defaults and can then be adjusted independently.
-
-Use **Preview transformed crop** to inspect the current crop, flip, rotation,
-and resize at the playhead before exporting. This decodes and displays one
-frame without creating an output video. Scrubbing the timeline updates the
-transformed preview; choose **Show source** to return to the original frame and
-crop overlay.
-
-Drag outside the crop on the preview to draw a freeform rectangle; hold Shift
-while dragging to draw over the current crop. Drag inside the rectangle to move
-it, or drag one of its handles to resize it.
-
-Dragging follows the selected crop mode instead of always writing pixels:
-
-- **aspect** keeps the rectangle locked to the ratio, so a *small* 16:9 box is
-  still exactly 16:9. The drawn rectangle is the bound; the snapped box fits
-  inside it. Changing the ratio re-snaps the box, and changing the position
-  anchor drops back to the full anchored crop.
-- **pixels** keeps the rectangle exactly as drawn and fills the coordinate
-  fields in pixels.
-- **percent** fills the coordinate fields as percentages of the frame.
-
-Switching modes carries the current rectangle across rather than resetting it.
-The active rectangle is labelled with its ratio and pixel size, such as
-`16:9   384x216`, so a zoomed-in crop can be confirmed at a glance. The label
-shows the display ratio, so it stays correct on anamorphic sources, and falls
-back to `~1.78:1` style when the box is not a clean ratio. Scrub the media timeline to preview a frame, then use **Set start
-here** and **Set end here** to mark the trim interval. The time fields remain
-editable for precise values. Export progress shows percentage and elapsed/total
-time. The active crop rectangle uses a hand cursor when it can be moved. The
-media timeline shows a separate colored trim-range lane for each queued crop;
-solid lines mark starts, dashed lines mark ends, and lane numbers match the
-crop-job list colors. The crop settings also include horizontal/vertical flips
-and clockwise 90°, 180°, and 270° rotations.
-
-### Moving crops in the tester
-
-The **Motion** tab builds the keyframes described above. Scrub the timeline to
-a moment, place the crop box, then choose **Add at playhead**. Repeat for each
-position; adding at a time that already has a keyframe replaces it. Selecting a
-keyframe jumps the playhead to it, **Move to box** repoints the selected
-keyframe at the current rectangle, and the **Interpolation** choice applies to
-keyframes as they are added.
-
-The box stays editable no matter how many keyframes exist, so framing one
-section after another is a single loop: scrub, drag, add, repeat. Scrubbing
-moves the box along the animation to show where the window currently sits, and
-dragging it from there is picked up by the next **Add at playhead**. A drag
-that has not been keyframed yet is never thrown away by scrubbing: the status
-bar says the box has moved, and the box keeps your framing until you add or
-update a keyframe.
-
-With two or more keyframes the preview shows where the window actually sits at
-the playhead, plus a dashed path through the numbered keyframe positions, so
-scrubbing plays the move back before anything is encoded. **Preview transformed
-crop** uses the interpolated position too. The timeline grows a `K` lane
-marking each keyframe, and a line marks the playhead. A single keyframe is
-treated as "not enough yet" and is ignored until a second one exists.
-
-Each keyframe records the window **size** it was captured at, not just its
-position. Draw a full 16:9 box for one keyframe and a smaller 16:9 box for the
-next, and the tester turns the size difference into a zoom: the keyframe row
-shows the captured size and its zoom factor, and the summary reports the range
-and the resulting export size. Every box must keep the same aspect ratio, so
-stay in aspect crop mode; mixing ratios is reported instead of stretching the
-picture.
+The graphical editor is a separate, optional package so the library and CLI stay
+dependency-free. Install `video-reframer-gui` (see [gui/README.md](gui/README.md))
+to get the `video-reframer-gui` command.
 
 Inspect metadata without cropping:
 
 ```powershell
-video-crop input.mp4 --info
+video-reframer input.mp4 --info
 ```
 
 Encoding defaults to H.264 (`libx264`) with the `balanced` profile (CRF 18,
@@ -409,7 +340,7 @@ duration.
 ## Python API
 
 ```python
-from video_crop import CropKeyframe, CropRegion, CropRequest, VideoCropper
+from video_reframer import CropKeyframe, CropRegion, CropRequest, VideoCropper
 
 cropper = VideoCropper()
 info = cropper.probe("input.mp4")
@@ -480,5 +411,8 @@ and FFmpeg execution.
 ## Tests
 
 ```powershell
-python -m pytest
+python -m pip install -e ".[dev]" -e "./gui[dev]"
+python -m pytest            # library tests (tests/) and GUI tests (gui/tests/)
 ```
+
+The GUI tests run headless (`QT_QPA_PLATFORM=offscreen`).

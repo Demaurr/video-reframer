@@ -1,0 +1,15 @@
+# Changelog
+
+Versions follow [Semantic Versioning](https://semver.org/). Each release states
+the `video-reframer` range it requires.
+
+## [0.1.0]
+
+Requires `video-reframer>=0.2,<0.3`.
+
+### Added
+
+- PySide6 desktop editor replacing the Tkinter tester: dark/light themes,
+  background probing, preview and export, cancellable exports, frame cache,
+  scrubbable timeline, keyframe pan/zoom, multiple crop jobs, drag and drop.
+- SQLite store for preferences, recent files and export history.
