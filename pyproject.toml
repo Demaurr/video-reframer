@@ -12,7 +12,6 @@ dependencies = []
 
 [project.scripts]
 video-crop = "video_crop.cli.main:main"
-video-crop-ui = "video_crop.desktop.main:main"
 
 [tool.setuptools.packages.find]
 include = ["video_crop*"]
