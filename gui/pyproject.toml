@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     # Keep in step with the core library's minor version.
-    "video-reframer>=0.2,<0.3",
+    "video-reframer>=0.3,<0.4",
     "PySide6>=6.6,<7",
 ]
 classifiers = [
