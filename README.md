@@ -140,6 +140,28 @@ time, total duration, completion percentage, and FFmpeg encoding speed. Python
 callers can receive the same updates with the optional `progress_callback`
 argument to `VideoCropper.crop`.
 
+### Cancelling a job
+
+Press `Ctrl+C` to cancel a running crop from the command line: FFmpeg is
+stopped, the unfinished output file is removed, and the command exits with
+status `130`. Outputs already finished by a multi-output run are kept.
+
+Python callers can cancel from any thread with a `CancelToken`:
+
+```python
+from video_reframer import CancelToken, OperationCancelledError, VideoCropper
+
+token = CancelToken()
+# ... elsewhere: token.cancel()
+try:
+    VideoCropper().crop("in.mp4", "out.mp4", region, cancel_token=token)
+except OperationCancelledError:
+    ...  # FFmpeg was stopped and the partial out.mp4 was deleted
+```
+
+`crop_many` accepts the same `cancel_token` and stops before starting the next
+output.
+
 Or create a centered crop using a common aspect ratio:
 
 ```powershell

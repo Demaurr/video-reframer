@@ -4,6 +4,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow
 [Semantic Versioning](https://semver.org/). The desktop app is versioned
 separately in [gui/CHANGELOG.md](gui/CHANGELOG.md).
 
+## [0.3.0]
+
+### Added
+
+- Job cancellation: `CancelToken` and `OperationCancelledError`, and a
+  `cancel_token` argument on `VideoCropper.crop` and `crop_many`. Cancelling
+  stops FFmpeg immediately and deletes the unfinished output.
+- `Ctrl+C` on the CLI cancels cleanly (partial output removed, exit status 130).
+
+### Fixed
+
+- Crops are now encoded into a temporary file and moved into place only on
+  success, so a failure, cancel or crash can no longer destroy an existing output
+  (including with `overwrite=True`).
+- An exception raised in a progress callback no longer leaves a half-written
+  output file.
+
 ## [0.2.0]
 
 ### Changed
