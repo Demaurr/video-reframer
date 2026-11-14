@@ -7,7 +7,6 @@ cancelled mid-encode.
 """
 
 import subprocess
-import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
@@ -17,8 +16,9 @@ from PySide6.QtCore import QObject, QRunnable, QThread, QThreadPool, Signal
 from PySide6.QtGui import QImage
 
 from video_reframer._process import NO_WINDOW
+from video_reframer.cancellation import CancelToken
 from video_reframer.engine import VideoCropper
-from video_reframer.exceptions import VideoCropError
+from video_reframer.exceptions import OperationCancelledError, VideoCropError
 from video_reframer.keyframes import keyframe_window
 from video_reframer.models import CropPlan, CropProgress, CropRegion, CropRequest
 from video_reframer_gui.model import planned_outputs
@@ -233,10 +233,6 @@ class FrameService(QObject):
         self._background.shutdown()
 
 
-class _Cancelled(Exception):
-    pass
-
-
 class ExportWorker(QThread):
     """Encodes each crop job in turn; FFmpeg itself is a child process."""
 
@@ -259,15 +255,15 @@ class ExportWorker(QThread):
         self.source = source
         self.output = output
         self.requests = requests
-        self._cancel = threading.Event()
+        self._token = CancelToken()
 
     def cancel(self) -> None:
-        self._cancel.set()
+        """Stop FFmpeg right away; safe to call from the UI thread."""
+        self._token.cancel()
 
     def run(self) -> None:
         outputs = planned_outputs(self.output, len(self.requests))
         current: Path | None = None
-        job_started = 0.0
         try:
             self.output.parent.mkdir(parents=True, exist_ok=True)
             plans = [
@@ -280,15 +276,11 @@ class ExportWorker(QThread):
             finished: list[str] = []
             for index, (path, request) in enumerate(zip(outputs, self.requests)):
                 current = path
-                job_started = time.time()
                 offset = sum(durations[:index])
 
                 def on_progress(
                     value: CropProgress, index: int = index, offset: float = offset
                 ) -> None:
-                    # Raising here makes the engine terminate its FFmpeg process.
-                    if self._cancel.is_set():
-                        raise _Cancelled
                     elapsed = offset + value.elapsed_seconds
                     self.progress.emit(
                         min(100.0, elapsed / total * 100),
@@ -319,24 +311,12 @@ class ExportWorker(QThread):
                     start_time=request.start_time,
                     end_time=request.end_time,
                     progress_callback=on_progress,
+                    cancel_token=self._token,
                 )
                 finished.append(str(path))
                 self.output_done.emit(str(path), time.monotonic() - started)
             self.completed.emit(finished)
-        except _Cancelled:
-            self._discard(current, job_started)
+        except OperationCancelledError:
             self.cancelled.emit()
         except (OSError, ValueError, VideoCropError) as error:
-            self._discard(current, job_started)
             self.failed.emit(str(current or self.output), str(error))
-
-    @staticmethod
-    def _discard(path: Path | None, since: float) -> None:
-        """Remove a partial output, but never a file this run did not write."""
-        if path is None:
-            return
-        try:
-            if path.exists() and path.stat().st_mtime >= since - 1:
-                path.unlink()
-        except OSError:
-            pass
