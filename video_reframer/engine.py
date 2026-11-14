@@ -1,15 +1,19 @@
 import math
 import shutil
 import subprocess
+import os
 import tempfile
+import uuid
 from fractions import Fraction
 from pathlib import Path
 from typing import Callable, Sequence
 
 from video_reframer._process import NO_WINDOW
+from video_reframer.cancellation import CancelToken
 from video_reframer.exceptions import (
     CropValidationError,
     FFmpegNotFoundError,
+    OperationCancelledError,
     ProcessingError,
 )
 from video_reframer.keyframes import (
@@ -313,7 +317,10 @@ class VideoCropper:
         flip: str | Sequence[str] = (),
         rotate: int = 0,
         keyframes: Sequence[CropKeyframe] = (),
+        cancel_token: CancelToken | None = None,
     ) -> Path:
+        if cancel_token is not None and cancel_token.cancelled:
+            raise OperationCancelledError("Crop cancelled before it started.")
         plan = self.plan(
             input_path,
             output_path,
@@ -412,107 +419,157 @@ class VideoCropper:
                 str(destination),
             ]
         )
-        if progress_callback is None:
-            try:
-                result = subprocess.run(
-                    command,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    creationflags=NO_WINDOW,
-                )
-            except OSError as error:
-                raise ProcessingError(f"Could not run FFmpeg: {error}") from error
-            if result.returncode:
-                detail = result.stderr.strip() or "FFmpeg returned an unknown error."
-                raise ProcessingError(
-                    f"FFmpeg could not create {destination}: {detail}"
-                )
-            return destination
+        # Encode into a hidden temporary file beside the destination and move it
+        # into place only on success, so a cancel, crash or failure can never
+        # touch an existing output (even with overwrite=True).
+        temporary = destination.with_name(
+            f".{destination.stem}.{uuid.uuid4().hex[:8]}.part{destination.suffix}"
+        )
+        command[command.index(str(destination))] = str(temporary)
+        command[command.index("-y" if overwrite else "-n")] = "-y"
 
-        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as error_file:
-            try:
-                process = subprocess.Popen(
-                    command,
-                    stdout=subprocess.PIPE,
-                    stderr=error_file,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    bufsize=1,
-                    creationflags=NO_WINDOW,
-                )
-            except OSError as error:
-                raise ProcessingError(f"Could not run FFmpeg: {error}") from error
-
-            elapsed_seconds = 0.0
-            speed: str | None = None
-            progress_values: dict[str, str] = {}
-            try:
-                progress_callback(
-                    CropProgress(
-                        elapsed_seconds=0.0,
-                        duration_seconds=progress_duration,
-                        percentage=0.0,
+        def run_ffmpeg() -> None:
+            if progress_callback is None and cancel_token is None:
+                try:
+                    result = subprocess.run(
+                        command,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        creationflags=NO_WINDOW,
                     )
-                )
-                if process.stdout is None:
-                    raise ProcessingError("Could not read FFmpeg progress output.")
-                for line in process.stdout:
-                    key, separator, value = line.strip().partition("=")
-                    if not separator:
-                        continue
-                    progress_values[key] = value
-                    if key == "speed":
-                        speed = value if value != "N/A" else None
-                    if key != "progress":
-                        continue
+                except OSError as error:
+                    raise ProcessingError(f"Could not run FFmpeg: {error}") from error
+                if result.returncode:
+                    detail = result.stderr.strip() or "FFmpeg returned an unknown error."
+                    raise ProcessingError(
+                        f"FFmpeg could not create {destination}: {detail}"
+                    )
+                return
 
-                    timestamp = progress_values.get("out_time_us")
-                    if timestamp is None:
-                        timestamp = progress_values.get("out_time_ms")
-                    if timestamp is not None:
-                        try:
-                            elapsed_seconds = max(0.0, int(timestamp) / 1_000_000)
-                        except ValueError:
-                            pass
-                    if progress_duration > 0:
-                        percentage = min(
-                            99.9, elapsed_seconds / progress_duration * 100
-                        )
-                    else:
-                        percentage = 0.0
-                    progress_callback(
+            def report(progress: CropProgress) -> None:
+                if progress_callback is not None:
+                    progress_callback(progress)
+
+            with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as error_file:
+                try:
+                    process = subprocess.Popen(
+                        command,
+                        stdout=subprocess.PIPE,
+                        stderr=error_file,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        bufsize=1,
+                        creationflags=NO_WINDOW,
+                    )
+                except OSError as error:
+                    raise ProcessingError(f"Could not run FFmpeg: {error}") from error
+
+                def stop_process() -> None:
+                    try:
+                        process.terminate()
+                    except OSError:
+                        pass
+
+                if cancel_token is not None:
+                    cancel_token.add_callback(stop_process)
+                elapsed_seconds = 0.0
+                speed: str | None = None
+                progress_values: dict[str, str] = {}
+                try:
+                    report(
                         CropProgress(
-                            elapsed_seconds=elapsed_seconds,
+                            elapsed_seconds=0.0,
                             duration_seconds=progress_duration,
-                            percentage=percentage,
-                            speed=speed,
+                            percentage=0.0,
                         )
                     )
-                    progress_values.clear()
-                return_code = process.wait()
-            finally:
-                if process.poll() is None:
-                    process.terminate()
-                    process.wait()
-                if process.stdout is not None:
-                    process.stdout.close()
+                    if process.stdout is None:
+                        raise ProcessingError("Could not read FFmpeg progress output.")
+                    for line in process.stdout:
+                        key, separator, value = line.strip().partition("=")
+                        if not separator:
+                            continue
+                        progress_values[key] = value
+                        if key == "speed":
+                            speed = value if value != "N/A" else None
+                        if key != "progress":
+                            continue
 
-            if return_code:
-                error_file.seek(0)
-                detail = error_file.read().strip() or "FFmpeg returned an unknown error."
+                        timestamp = progress_values.get("out_time_us")
+                        if timestamp is None:
+                            timestamp = progress_values.get("out_time_ms")
+                        if timestamp is not None:
+                            try:
+                                elapsed_seconds = max(0.0, int(timestamp) / 1_000_000)
+                            except ValueError:
+                                pass
+                        if progress_duration > 0:
+                            percentage = min(
+                                99.9, elapsed_seconds / progress_duration * 100
+                            )
+                        else:
+                            percentage = 0.0
+                        report(
+                            CropProgress(
+                                elapsed_seconds=elapsed_seconds,
+                                duration_seconds=progress_duration,
+                                percentage=percentage,
+                                speed=speed,
+                            )
+                        )
+                        progress_values.clear()
+                    return_code = process.wait()
+                except BaseException:
+                    stop_process()
+                    process.wait()
+                    raise
+                finally:
+                    if cancel_token is not None:
+                        cancel_token.remove_callback(stop_process)
+                    if process.poll() is None:
+                        process.terminate()
+                        process.wait()
+                    if process.stdout is not None:
+                        process.stdout.close()
+
+                if cancel_token is not None and cancel_token.cancelled:
+                    raise OperationCancelledError(f"Crop cancelled: {destination}")
+                if return_code:
+                    error_file.seek(0)
+                    detail = error_file.read().strip() or "FFmpeg returned an unknown error."
+                    raise ProcessingError(
+                        f"FFmpeg could not create {destination}: {detail}"
+                    )
+                report(
+                    CropProgress(
+                        elapsed_seconds=progress_duration,
+                        duration_seconds=progress_duration,
+                        percentage=100.0,
+                        speed=speed,
+                    )
+                )
+            return
+
+        try:
+            run_ffmpeg()
+            if not overwrite and destination.exists():
                 raise ProcessingError(
-                    f"FFmpeg could not create {destination}: {detail}"
+                    f"Output file already exists: {destination}. "
+                    "Pass overwrite=True to replace it."
                 )
-            progress_callback(
-                CropProgress(
-                    elapsed_seconds=progress_duration,
-                    duration_seconds=progress_duration,
-                    percentage=100.0,
-                    speed=speed,
-                )
-            )
+            try:
+                os.replace(temporary, destination)
+            except OSError as error:
+                raise ProcessingError(
+                    f"Could not write {destination}: {error}"
+                ) from error
+        finally:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
         return destination
 
     def crop_many(
@@ -535,6 +592,7 @@ class VideoCropper:
         end_time: float | None = None,
         flip: str | Sequence[str] = (),
         rotate: int = 0,
+        cancel_token: CancelToken | None = None,
     ) -> list[Path]:
         if not regions:
             raise CropValidationError("Provide at least one crop region.")
@@ -626,6 +684,10 @@ class VideoCropper:
             )
 
         for index, (request, output) in enumerate(zip(requests, outputs)):
+            if cancel_token is not None and cancel_token.cancelled:
+                raise OperationCancelledError(
+                    f"Cancelled after {index} of {len(outputs)} outputs."
+                )
             output_progress_callback = None
             if progress_callback is not None:
                 output_progress_callback = (
@@ -652,5 +714,6 @@ class VideoCropper:
                 rotate=request.rotate,
                 keyframes=request.keyframes,
                 progress_callback=output_progress_callback,
+                cancel_token=cancel_token,
             )
         return outputs

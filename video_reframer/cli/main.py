@@ -17,7 +17,11 @@ from video_reframer.config import (
     save_configuration,
 )
 from video_reframer.engine import VideoCropper
-from video_reframer.exceptions import CropValidationError, VideoCropError
+from video_reframer.exceptions import (
+    CropValidationError,
+    OperationCancelledError,
+    VideoCropError,
+)
 from video_reframer.keyframes import (
     keyframe_position,
     keyframes_from_mappings,
@@ -872,6 +876,10 @@ def _print_dry_run(plans: Sequence[CropPlan]) -> None:
         _print_plan(plan, number if len(plans) > 1 else None)
 
 
+# Conventional exit status for a run stopped by Ctrl+C (128 + SIGINT).
+CANCELLED_EXIT_CODE = 130
+
+
 def _main(argv: Sequence[str] | None = None) -> int:
     cli_args = list(sys.argv[1:] if argv is None else argv)
     if cli_args and cli_args[0] == "config":
@@ -1168,6 +1176,12 @@ def _main(argv: Sequence[str] | None = None) -> int:
             keyframes=keyframes,
         )
         output_info = cropper.probe(output)
+    except (KeyboardInterrupt, OperationCancelledError) as error:
+        # The engine has already stopped FFmpeg and removed the partial output.
+        detail = str(error) if isinstance(error, OperationCancelledError) else ""
+        logger.warning("Video crop cancelled. %s", detail)
+        print("\nCancelled." +(f" {detail}" if detail else ""), file=sys.stderr)
+        return CANCELLED_EXIT_CODE
     except VideoCropError as error:
         logger.error("Video crop failed: %s", error)
         print(f"error: {error}", file=sys.stderr)

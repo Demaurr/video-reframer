@@ -16,3 +16,7 @@ class FFmpegNotFoundError(VideoCropError):
 
 class ProcessingError(VideoCropError):
     """Raised when FFmpeg cannot produce the requested output."""
+
+
+class OperationCancelledError(VideoCropError):
+    """Raised when a crop job is cancelled before it finishes."""
