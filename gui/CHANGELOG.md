@@ -3,6 +3,15 @@
 Versions follow [Semantic Versioning](https://semver.org/). Each release states
 the `video-reframer` range it requires.
 
+## [0.1.1]
+
+Requires `video-reframer>=0.3,<0.4`.
+
+### Changed
+
+- Cancelling an export now stops FFmpeg immediately instead of at its next
+  progress update.
+
 ## [0.1.0]
 
 Requires `video-reframer>=0.2,<0.3`.
