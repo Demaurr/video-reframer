@@ -2,7 +2,7 @@
 
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow
 [Semantic Versioning](https://semver.org/). The desktop app is versioned
-separately in [gui/CHANGELOG.md](gui/CHANGELOG.md).
+separately in [gui/CHANGELOG.md](../gui/CHANGELOG.md).
 
 ## [0.3.0]
 

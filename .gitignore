@@ -13,5 +13,6 @@ __pycache__/
 *.db-wal
 *.db-shm
 
-# Local planning notes
-docs/
+# Private planning notes (personal, never committed)
+docs/NEW_FEATURES.md
+docs/FEATURE_IDEAS.md

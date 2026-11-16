@@ -23,7 +23,7 @@ python -m pip install ./gui      # optional: desktop app (also installs the libr
 
 Check the installed version with `video-reframer --version` or
 `video_reframer.__version__`. Versions follow [Semantic Versioning](https://semver.org/);
-see [CHANGELOG.md](CHANGELOG.md).
+see [CHANGELOG.md](docs/CHANGELOG.md).
 
 Or run the CLI directly without installing:
 
