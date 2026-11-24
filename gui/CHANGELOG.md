@@ -3,6 +3,14 @@
 Versions follow [Semantic Versioning](https://semver.org/). Each release states
 the `video-reframer` range it requires.
 
+## [0.1.2]
+
+Requires `video-reframer>=0.4,<0.5`.
+
+### Changed
+
+- Now requires `video-reframer` 0.4 (adds the MIT license metadata).
+
 ## [0.1.1]
 
 Requires `video-reframer>=0.3,<0.4`.

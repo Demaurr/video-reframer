@@ -12,7 +12,7 @@ authors = [{ name = "Demaurr" }]
 license = { text = "MIT" }
 dependencies = [
     # Keep in step with the core library's minor version.
-    "video-reframer>=0.3,<0.4",
+    "video-reframer>=0.4,<0.5",
     "PySide6>=6.6,<7",
 ]
 classifiers = [
