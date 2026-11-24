@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,9 +8,11 @@ dynamic = ["version"]
 description = "PySide6 desktop editor for video-reframer"
 readme = "README.md"
 requires-python = ">=3.10"
+authors = [{ name = "Demaurr" }]
+license = "MIT"
 dependencies = [
     # Keep in step with the core library's minor version.
-    "video-reframer>=0.3,<0.4",
+    "video-reframer>=0.4,<0.5",
     "PySide6>=6.6,<7",
 ]
 classifiers = [

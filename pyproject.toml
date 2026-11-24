@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,6 +8,8 @@ dynamic = ["version"]
 description = "FFmpeg-backed video reframing (crop, pan, zoom) library and CLI"
 readme = "README.md"
 requires-python = ">=3.10"
+authors = [{ name = "Demaurr" }]
+license = "MIT"
 # The library and CLI have no runtime dependencies (FFmpeg/FFprobe must be on PATH).
 # The optional desktop app is a separate distribution: video-reframer-gui.
 dependencies = []
